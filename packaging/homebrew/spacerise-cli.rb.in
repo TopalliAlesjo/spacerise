@@ -1,0 +1,33 @@
+# Homebrew formula for the Spacerise command-line tool (prebuilt binaries).
+# Rendered by packaging/render.sh. Publish it in your tap (Formula/spacerise-cli.rb).
+class SpaceriseCli < Formula
+  desc "See what fills your disk and free space safely (command line)"
+  homepage "https://github.com/@REPO@"
+  version "@VERSION@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/@CLI_MAC_ARM@"
+      sha256 "@SHA_CLI_MAC_ARM@"
+    end
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/@CLI_MAC_INTEL@"
+      sha256 "@SHA_CLI_MAC_INTEL@"
+    end
+  end
+  on_linux do
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/@CLI_LINUX_X64@"
+      sha256 "@SHA_CLI_LINUX_X64@"
+    end
+  end
+
+  def install
+    bin.install "spacerise"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/spacerise --version")
+  end
+end

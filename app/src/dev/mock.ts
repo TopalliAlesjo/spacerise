@@ -1,0 +1,339 @@
+// Mock backend for UI development in a plain browser: `npm run dev:mock`.
+// It answers the same commands as the Rust side with fake, deterministic data, so the
+// interface can be built and reviewed without touching real files or OS permissions.
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { NodeView, TreemapNode } from "../lib/api";
+
+interface FakeNode {
+  id: number;
+  name: string;
+  kind: "file" | "dir";
+  size: number;
+  parent: number | null;
+  children: number[];
+  mtime: number;
+}
+
+const nodes: FakeNode[] = [];
+let seed = 42;
+function random() {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+  return seed / 2_147_483_648;
+}
+
+function add(name: string, kind: "file" | "dir", parent: number | null, size = 0): number {
+  const id = nodes.length;
+  nodes.push({ id, name, kind, size, parent, children: [], mtime: 1_760_000_000 - Math.floor(random() * 60_000_000) });
+  if (parent !== null) nodes[parent].children.push(id);
+  return id;
+}
+
+function folder(parent: number, name: string, files: number, scale: number, depth = 0) {
+  const id = add(name, "dir", parent);
+  for (let i = 0; i < files; i++) {
+    add(`${name.replace(/\W/g, "")}-${i}.${["bin", "mp4", "zip", "log", "dat"][i % 5]}`, "file", id, Math.floor(random() * scale));
+  }
+  if (depth < 2) {
+    for (let i = 0; i < 3; i++) folder(id, `${name}-sub${i}`, 6, scale / 3, depth + 1);
+  }
+  return id;
+}
+
+const root = add("/Users/demo", "dir", null);
+folder(root, "Projects", 8, 900_000_000);
+folder(root, "Movies", 5, 4_000_000_000);
+folder(root, "Library", 10, 600_000_000);
+folder(root, "Downloads", 12, 300_000_000);
+folder(root, "Music", 6, 200_000_000);
+add("big-backup.dmg", "file", root, 7_300_000_000);
+add("notes.txt", "file", root, 4_200);
+
+function total(id: number): number {
+  const n = nodes[id];
+  if (n.kind === "file") return n.size;
+  n.size = n.children.reduce((sum, c) => sum + total(c), 0);
+  return n.size;
+}
+total(root);
+
+function files(id: number): number {
+  const n = nodes[id];
+  return n.kind === "file" ? 1 : n.children.reduce((s, c) => s + files(c), 0);
+}
+
+function view(id: number): NodeView {
+  const n = nodes[id];
+  return {
+    id,
+    name: n.name,
+    kind: n.kind,
+    size: n.size,
+    apparentSize: n.size,
+    files: files(id),
+    mtime: n.mtime,
+    newestMtime: n.mtime,
+    cloudOnly: n.name.includes("Music-sub1"),
+    hardlink: false,
+    incomplete: n.name === "Library",
+    mountPoint: false,
+    hasChildren: n.children.length > 0,
+  };
+}
+
+const bySize = (ids: number[]) => [...ids].sort((a, b) => nodes[b].size - nodes[a].size);
+
+function treemap(id: number, depth: number): TreemapNode {
+  const n = nodes[id];
+  return {
+    id,
+    name: n.name,
+    size: n.size,
+    kind: n.kind,
+    children: depth > 0 ? bySize(n.children).map((c) => treemap(c, depth - 1)) : [],
+  };
+}
+
+function path(id: number): string {
+  const parts: string[] = [];
+  let current: number | null = id;
+  while (current !== null && current !== root) {
+    parts.unshift(nodes[current].name);
+    current = nodes[current].parent;
+  }
+  return [nodes[root].name, ...parts].join("/");
+}
+
+/** Mirrors ScanTree::remove_path: unlink the node and subtract its size upwards. */
+function removeByPath(target: string) {
+  const node = nodes.find((n) => n.parent !== null && path(n.id) === target);
+  if (!node || node.parent === null) return;
+  const parent = nodes[node.parent];
+  parent.children = parent.children.filter((c) => c !== node.id);
+  let current: number | null = node.parent;
+  while (current !== null) {
+    nodes[current].size -= node.size;
+    current = nodes[current].parent;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let scanned = false;
+let protectedFolders = ["/Users/demo/Pictures/Archive"];
+function settingsView() {
+  return {
+    protected: [...protectedFolders],
+    settingsFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/settings.json",
+    logFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/clean-log.jsonl",
+  };
+}
+function summary() {
+  return { root: view(root), rootPath: nodes[root].name, stats: { files: files(root), dirs: 120, errors: 3, cloudOnly: 6, durationMs: 1200 }, permissionDenied: 3 };
+}
+
+type Args = Record<string, unknown>;
+type Handler = (args: Args) => unknown;
+
+export const handlers: Record<string, Handler> = {
+  engine_info: () => ({ version: "0.1.0-mock", os: "macos" }),
+  list_disks: () => [
+    { label: "Macintosh HD", name: "Macintosh HD", mountPoint: "/", scanRoot: "/System/Volumes/Data", fileSystem: "apfs", total: 494e9, available: 120e9, used: 374e9, removable: false },
+    { label: "Backup", name: "Backup", mountPoint: "/Volumes/Backup", scanRoot: "/Volumes/Backup", fileSystem: "apfs", total: 1e12, available: 80e9, used: 920e9, removable: true },
+  ],
+  user_folders: () => ({ home: "/Users/demo", downloads: "/Users/demo/Downloads", desktop: "/Users/demo/Desktop" }),
+  full_disk_access: () => "denied",
+  open_full_disk_access_settings: () => null,
+  reveal_path: () => null,
+  cancel_operation: () => null,
+  current_scan: () => (scanned ? summary() : null),
+  start_scan: async (args) => {
+    const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    for (let step = 1; step <= 8; step++) {
+      await sleep(400);
+      const current = ["/Users/demo/Projects/web/node_modules/react", "/Users/demo/Movies/Holiday 2024", "/Users/demo/Library/Caches/com.spotify.client/Data"][step % 3];
+      channel?.onmessage?.({ files: step * 4_000, dirs: step * 300, bytes: step * 2.4e9, errors: 0, elapsedMs: step * 150, current });
+    }
+    scanned = true;
+    return summary();
+  },
+  list_children: (args) => {
+    const id = args.id as number;
+    const limit = (args.limit as number) ?? 300;
+    const ids = bySize(nodes[id].children);
+    const ancestry: NodeView[] = [];
+    let current: number | null = id;
+    while (current !== null) {
+      ancestry.unshift(view(current));
+      current = nodes[current].parent;
+    }
+    return {
+      node: { ...view(id), path: path(id) },
+      ancestry,
+      children: ids.slice(0, limit).map(view),
+      omittedCount: Math.max(0, ids.length - limit),
+      omittedSize: ids.slice(limit).reduce((s, c) => s + nodes[c].size, 0),
+    };
+  },
+  node_path: (args) => path(args.id as number),
+  treemap: (args) => treemap(args.id as number, args.depth as number),
+  preview_clean: async (args) => {
+    await sleep(200);
+    const ids = args.itemIds as number[];
+    const items = mockAnalysis().findings.flatMap((f) => f.items).filter((i) => ids.includes(i.id));
+    return mockPlan(items, [{ label: "/Users/demo/Projects/app/node_modules", path: "/Users/demo/Projects/app/node_modules", message: "git: not ignored by .gitignore in /Users/demo/Projects/app" }]);
+  },
+  preview_paths: async (args) => {
+    await sleep(200);
+    const paths = args.paths as string[];
+    return mockPlan(paths.map((p, i) => ({ ...item(p, 1.5e9 / (i + 1), "review", "user", "system-cache") })), []);
+  },
+  plan_files: (args) => ({ files: Array.from({ length: 8 }, (_, i) => `/Users/demo/Projects/old-site/node_modules/pkg-${args.index}/file-${i}.js`), truncated: true }),
+  execute_clean: async (args) => {
+    const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    const plan = lastPlan;
+    for (let i = 0; i <= plan.entries.length; i++) {
+      await sleep(150);
+      channel?.onmessage?.({ done: i, total: plan.entries.length, current: plan.entries[i]?.label ?? "" });
+    }
+    const mode = args.mode as string;
+    const results = plan.entries.map((e) => ({
+      label: e.label, path: e.label, size: e.size, ruleId: e.ruleId,
+      outcome: mode === "dryRun" ? { status: "skipped", reason: "dry run" } : e.permanent && !args.confirmPermanent ? { status: "skipped", reason: "permanent action not confirmed" } : { status: mode === "permanent" ? "deleted" : "trashed" },
+    }));
+    const cleaned = results.filter((r) => r.outcome.status === "trashed" || r.outcome.status === "deleted");
+    const report = { mode, startedAt: Math.floor(Date.now() / 1000), durationMs: 900, freedBytes: cleaned.reduce((s, r) => s + r.size, 0), cleaned: cleaned.length, skipped: results.length - cleaned.length, failed: 0, results };
+    if (mode !== "dryRun") {
+      history.unshift({ ...report, version: 1, source: "app" });
+      cleaned.forEach((r) => removeByPath(r.path));
+    }
+    return report;
+  },
+  clean_history: () => history,
+  memory_status: () => ({
+    status: { total: 16e9, used: 12.9e9, available: 3.1e9, swapTotal: 4e9, swapUsed: 1.2e9 },
+    apps: [
+      { name: "Google Chrome", memory: 3.4e9, pids: [101, 102, 103, 104, 105, 106], background: false, canQuit: true, note: null },
+      { name: "Xcode", memory: 2.1e9, pids: [201], background: false, canQuit: true, note: null },
+      { name: "Slack", memory: 980e6, pids: [301, 302, 303], background: false, canQuit: true, note: null },
+      { name: "WindowServer", memory: 720e6, pids: [88], background: false, canQuit: false, note: "Part of the system" },
+      { name: "Spotify", memory: 610e6, pids: [401, 402], background: false, canQuit: true, note: null },
+      { name: "mds_stores", memory: 450e6, pids: [91], background: true, canQuit: false, note: "Background process" },
+      { name: "Finder", memory: 220e6, pids: [77], background: false, canQuit: false, note: "Part of the system" },
+      { name: "Spacerise", memory: 140e6, pids: [500], background: false, canQuit: false, note: "Running Spacerise" },
+    ],
+    otherMemory: 4.1e9,
+    quitSupported: true,
+  }),
+  get_settings: () => settingsView(),
+  protect_folder: (args) => {
+    protectedFolders.push(args.path as string);
+    return settingsView();
+  },
+  unprotect_folder: (args) => {
+    protectedFolders = protectedFolders.filter((p) => p !== args.path);
+    return settingsView();
+  },
+  quit_application: async () => {
+    await sleep(400);
+    return null;
+  },
+  file_types: () => [
+    { fileType: "video", size: 31e9, files: 40 },
+    { fileType: "disk-image", size: 7.3e9, files: 1 },
+    { fileType: "archive", size: 9.8e9, files: 60 },
+    { fileType: "other", size: 12e9, files: 280 },
+    { fileType: "document", size: 3.1e9, files: 20 },
+    { fileType: "audio", size: 2.7e9, files: 2 },
+  ].sort((a, b) => b.size - a.size),
+  large_files: async (args) => {
+    await sleep(300);
+    const typeOf = (name: string) => (/\.(mp4|mov)$/.test(name) ? "video" : /\.(zip)$/.test(name) ? "archive" : /\.dmg$/.test(name) ? "disk-image" : "other");
+    const files = nodes
+      .filter((n) => n.kind === "file" && n.size > 400e6)
+      .map((n) => ({ path: path(n.id), size: n.size, mtime: n.mtime, lastUsed: n.mtime, fileType: typeOf(n.name) }))
+      .filter((f) => !args.fileType || f.fileType === args.fileType)
+      .sort((a, b) => b.size - a.size);
+    return { roots: ["/Users/demo"], files };
+  },
+  old_files: async () => {
+    await sleep(300);
+    return { roots: ["/Users/demo/Downloads", "/Users/demo/Desktop"], files: [
+      { path: "/Users/demo/Downloads/Xcode_15.xip", size: 7.1e9, mtime: 1_690_000_000, lastUsed: 1_690_000_000, fileType: "installer" },
+      { path: "/Users/demo/Downloads/old-installer.dmg", size: 320e6, mtime: 1_700_000_000, lastUsed: 1_700_100_000, fileType: "disk-image" },
+    ] };
+  },
+  duplicates: async (args) => {
+    const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    for (const phase of ["scan", "partial", "full"]) {
+      await sleep(250);
+      channel?.onmessage?.({ phase, done: 50, total: 100 });
+    }
+    const group = (size: number, hash: string, paths: string[]) => ({ size, hash, wasted: size * (paths.length - 1), files: paths.map((p, i) => ({ path: p, mtime: 1_700_000_000 + i * 86_400 })) });
+    const groups = [
+      group(1.2e9, "a1b2c3d4e5f60718", ["/Users/demo/Movies/holiday.mov", "/Users/demo/Downloads/holiday (1).mov", "/Users/demo/Desktop/holiday-copy.mov"]),
+      group(48e6, "0f1e2d3c4b5a6978", ["/Users/demo/Documents/report.pdf", "/Users/demo/Downloads/report.pdf"]),
+    ];
+    return { groups, filesConsidered: 12_000, filesHashed: 40, wasted: groups.reduce((s, g) => s + g.wasted, 0), durationMs: 2100 };
+  },
+  analyze_clean: async (args) => {
+    const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    for (let step = 0; step < 5; step++) {
+      await sleep(120);
+      channel?.onmessage?.({ step: step === 0 ? "Searching your projects" : "App caches", done: step, total: 5, folders: step === 0 ? 12_345 : 0 });
+    }
+    return mockAnalysis();
+  },
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const history: any[] = [];
+let lastPlan = { entries: [] as Array<ReturnType<typeof item> & { index: number }> };
+function mockPlan(items: ReturnType<typeof item>[], refused: unknown[]) {
+  const entries = items.map((it, index) => ({ ...it, index }));
+  lastPlan = { entries };
+  const total = items.reduce((s, i) => s + i.size, 0);
+  const permanent = items.filter((i) => i.permanent).reduce((s, i) => s + i.size, 0);
+  return { planId: Date.now(), entries, refused, totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
+}
+
+let nextItem = 0;
+function item(label: string, size: number, risk: string, ruleId: string, category: string, extra: Partial<Record<string, unknown>> = {}) {
+  const action: Record<string, string> = { type: "delete", path: label };
+  return { id: nextItem++, label, action, size, files: Math.round(size / 40_000), newestMtime: 1_700_000_000, risk, permanent: false, ruleId, category, ...extra };
+}
+function finding(rule: Record<string, unknown>, items: ReturnType<typeof item>[], error: string | null = null) {
+  return { rule, items, size: items.reduce((s, i) => s + i.size, 0), error, skippedRecent: 2 };
+}
+function mockAnalysis() {
+  nextItem = 0;
+  const findings = [
+    finding({ id: "macos.user-caches", name: "App caches", description: "Caches that apps keep in ~/Library/Caches. Apps rebuild them as needed.", category: "system-cache", risk: "safe", note: "Quit apps before cleaning their caches." }, [
+      item("/Users/demo/Library/Caches/com.spotify.client", 2.1e9, "safe", "macos.user-caches", "system-cache"),
+      item("/Users/demo/Library/Caches/Google", 860e6, "safe", "macos.user-caches", "system-cache"),
+    ]),
+    finding({ id: "common.node-modules", name: "node_modules", description: "Installed JavaScript dependencies. Run `npm install` to get them back.", category: "dev-artifacts", risk: "safe" }, [
+      item("/Users/demo/Projects/old-site/node_modules", 640e6, "safe", "common.node-modules", "dev-artifacts"),
+      item("/Users/demo/Projects/experiment/node_modules", 310e6, "safe", "common.node-modules", "dev-artifacts"),
+    ]),
+    finding({ id: "common.python-venv", name: "Python virtual environments (.venv)", description: "Project-local Python installs.", category: "dev-artifacts", risk: "review", note: "Packages you installed by hand will need to be reinstalled." }, [
+      item("/Users/demo/Projects/ml/.venv", 1.4e9, "review", "common.python-venv", "dev-artifacts"),
+    ]),
+    finding({ id: "macos.npm-cache", name: "npm cache", description: "Packages downloaded by npm.", category: "package-cache", risk: "safe" }, [
+      item("/Users/demo/.npm/_cacache", 290e6, "safe", "macos.npm-cache", "package-cache"),
+    ]),
+    finding({ id: "common.docker", name: "Docker unused data", description: "Unused images, containers, volumes and build cache.", category: "docker", risk: "review", note: "Docker deletes these permanently." }, [
+      { ...item("Unused images (12 total)", 4.2e9, "review", "common.docker", "docker"), action: { type: "provider", op: "docker-images" }, permanent: true },
+      { ...item("Unused volumes (3 total)", 900e6, "caution", "common.docker", "docker"), action: { type: "provider", op: "docker-volumes" }, permanent: true },
+    ]),
+    finding({ id: "common.trash", name: "Trash", description: "Files you already moved to the trash.", category: "trash", risk: "caution" }, [], "the Trash cannot be read without Full Disk Access"),
+  ];
+  return { findings, total: findings.reduce((s, f) => s + f.size, 0), durationMs: 2900, warnings: [] };
+}
+
+mockIPC(async (cmd, args) => {
+  const handler = handlers[cmd];
+  if (!handler) throw new Error(`mock: no handler for ${cmd}`);
+  return handler((args ?? {}) as Args);
+});
+
+console.info("Spacerise is running with the mock backend (no real files are touched).");

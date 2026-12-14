@@ -1,0 +1,191 @@
+<script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
+  import Icon from "../components/Icon.svelte";
+  import * as api from "../lib/api";
+  import { shortPath } from "../lib/format";
+  import { revealLabel, ui } from "../lib/app.svelte";
+
+  let settings = $state<api.SettingsView | null>(null);
+  let error = $state("");
+
+  $effect(() => {
+    api
+      .getSettings()
+      .then((s) => (settings = s))
+      .catch((e) => (error = api.errorMessage(e)));
+  });
+
+  async function add() {
+    const picked = await open({ directory: true, multiple: false, title: "Folder Spacerise must never clean" });
+    if (typeof picked !== "string") return;
+    try {
+      settings = await api.protectFolder(picked);
+      error = "";
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+
+  async function remove(path: string) {
+    try {
+      settings = await api.unprotectFolder(path);
+      error = "";
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+</script>
+
+<section class="page">
+  <header>
+    <h1>Settings</h1>
+  </header>
+
+  {#if error}<p class="error">{error}</p>{/if}
+
+  <section class="card block">
+    <div class="block-head">
+      <div>
+        <h2>Protected folders</h2>
+        <p class="muted">
+          Spacerise never cleans these folders, anything inside them, or any folder that contains them: not with Smart
+          Clean, not from the space map, not with the finders. They still appear in scans.
+        </p>
+      </div>
+      <button class="btn primary" onclick={add}><Icon name="plus" size={16} /> Add folder…</button>
+    </div>
+    {#if settings && settings.protected.length > 0}
+      <ul class="list">
+        {#each settings.protected as path (path)}
+          <li>
+            <span class="shield"><Icon name="shield" size={16} /></span>
+            <span class="mono path" title={path}>{shortPath(path, ui.home)}</span>
+            <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {path}" onclick={() => api.revealPath(path)}>
+              <Icon name="reveal" size={14} />
+            </button>
+            <button class="btn small" onclick={() => remove(path)}>Remove</button>
+          </li>
+        {/each}
+      </ul>
+    {:else if settings}
+      <p class="empty muted">No protected folders yet. Add the ones you care about most, for example a photo archive.</p>
+    {/if}
+  </section>
+
+  <section class="card block">
+    <h2>Privacy</h2>
+    <p class="muted">
+      Spacerise works 100% offline. It has no telemetry, no analytics and no update checks, and it sends nothing to
+      any server.
+    </p>
+  </section>
+
+  {#if settings}
+    <section class="card block">
+      <h2>Files Spacerise keeps</h2>
+      <dl>
+        {#if settings.logFile}
+          <dt>Clean log</dt>
+          <dd class="mono">{shortPath(settings.logFile, ui.home)}</dd>
+        {/if}
+        {#if settings.settingsFile}
+          <dt>Settings</dt>
+          <dd class="mono">{shortPath(settings.settingsFile, ui.home)}</dd>
+        {/if}
+        <dt>Version</dt>
+        <dd>{ui.version}</dd>
+      </dl>
+    </section>
+  {/if}
+</section>
+
+<style>
+  .page {
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 900px;
+  }
+
+  .block {
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .block h2 {
+    font-size: 15px;
+  }
+
+  .block p {
+    margin: 4px 0 0;
+  }
+
+  .block-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .list li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+  }
+
+  .shield {
+    display: grid;
+    color: var(--safe);
+  }
+
+  .list li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .empty {
+    margin: 0;
+    font-size: 13px;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 6px 12px;
+    margin: 0;
+    font-size: 13px;
+  }
+
+  dt {
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  .error {
+    color: var(--danger);
+  }
+</style>

@@ -1,0 +1,23 @@
+{
+    "version": "@VERSION@",
+    "description": "See what fills your disk and free space safely (command line). 100% offline.",
+    "homepage": "https://github.com/@REPO@",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/@REPO@/releases/download/v@VERSION@/@CLI_WIN_X64@",
+            "hash": "@SHA_CLI_WIN_X64@",
+            "extract_dir": "spacerise-cli-@VERSION@-x86_64-pc-windows-msvc"
+        }
+    },
+    "bin": "spacerise.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/@REPO@/releases/download/v$version/spacerise-cli-$version-x86_64-pc-windows-msvc.zip",
+                "extract_dir": "spacerise-cli-$version-x86_64-pc-windows-msvc"
+            }
+        }
+    }
+}

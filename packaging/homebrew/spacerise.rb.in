@@ -1,0 +1,29 @@
+# Homebrew cask for the Spacerise desktop app. Rendered by packaging/render.sh at release time.
+# Publish it in your tap: https://github.com/@OWNER@/homebrew-tap (Casks/spacerise.rb)
+cask "spacerise" do
+  version "@VERSION@"
+
+  on_arm do
+    sha256 "@SHA_DMG_ARM@"
+    url "https://github.com/@REPO@/releases/download/v#{version}/@DMG_ARM@"
+  end
+  on_intel do
+    sha256 "@SHA_DMG_INTEL@"
+    url "https://github.com/@REPO@/releases/download/v#{version}/@DMG_INTEL@"
+  end
+
+  name "Spacerise"
+  desc "See what fills your disk and free space safely"
+  homepage "https://github.com/@REPO@"
+
+  depends_on macos: ">= :big_sur"
+
+  app "Spacerise.app"
+
+  zap trash: [
+    "~/Library/Application Support/dev.spacerise.Spacerise",
+    "~/Library/Caches/dev.spacerise.desktop",
+    "~/Library/Preferences/dev.spacerise.desktop.plist",
+    "~/Library/WebKit/dev.spacerise.desktop",
+  ]
+end

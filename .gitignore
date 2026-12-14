@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Frontend
+node_modules/
+/app/dist/
+
+# Tauri generated files
+/app/src-tauri/gen/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

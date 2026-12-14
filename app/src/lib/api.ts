@@ -1,0 +1,380 @@
+// Typed wrappers around Tauri commands. Every call to the Rust side goes through here.
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+export interface EngineInfo {
+  version: string;
+  os: "macos" | "windows" | "linux" | string;
+}
+
+export interface DiskInfo {
+  label: string;
+  name: string;
+  mountPoint: string;
+  scanRoot: string;
+  fileSystem: string;
+  total: number;
+  available: number;
+  used: number;
+  removable: boolean;
+}
+
+export interface UserFolders {
+  home: string | null;
+  downloads: string | null;
+  desktop: string | null;
+}
+
+export type AccessStatus = "granted" | "denied" | "unknown" | "notApplicable";
+
+export type NodeKind = "file" | "dir" | "symlink" | "other";
+
+export interface NodeView {
+  id: number;
+  name: string;
+  kind: NodeKind;
+  size: number;
+  apparentSize: number;
+  files: number;
+  mtime: number | null;
+  newestMtime: number | null;
+  cloudOnly: boolean;
+  hardlink: boolean;
+  incomplete: boolean;
+  mountPoint: boolean;
+  hasChildren: boolean;
+}
+
+export interface ScanProgress {
+  files: number;
+  dirs: number;
+  bytes: number;
+  errors: number;
+  elapsedMs: number;
+  current: string | null;
+}
+
+export interface ScanStats {
+  files: number;
+  dirs: number;
+  errors: number;
+  cloudOnly: number;
+  durationMs: number;
+}
+
+export interface ScanSummary {
+  root: NodeView;
+  rootPath: string;
+  stats: ScanStats;
+  permissionDenied: number;
+}
+
+export interface Listing {
+  node: NodeView & { path: string };
+  ancestry: NodeView[];
+  children: NodeView[];
+  omittedCount: number;
+  omittedSize: number;
+}
+
+export interface TreemapNode {
+  id: number | null;
+  name: string;
+  size: number;
+  kind: NodeKind;
+  children?: TreemapNode[];
+}
+
+export const engineInfo = () => invoke<EngineInfo>("engine_info");
+export const listDisks = () => invoke<DiskInfo[]>("list_disks");
+export const userFolders = () => invoke<UserFolders>("user_folders");
+export const fullDiskAccess = () => invoke<AccessStatus>("full_disk_access");
+export const openFullDiskAccessSettings = () => invoke<void>("open_full_disk_access_settings");
+export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
+export const cancelOperation = () => invoke<void>("cancel_operation");
+export const currentScan = () => invoke<ScanSummary | null>("current_scan");
+export const listChildren = (id: number, limit = 300) =>
+  invoke<Listing>("list_children", { id, limit });
+export const nodePath = (id: number) => invoke<string>("node_path", { id });
+export const treemap = (id: number, depth = 2, maxChildren = 120) =>
+  invoke<TreemapNode>("treemap", { id, depth, maxChildren });
+
+export function startScan(
+  path: string,
+  crossFilesystems: boolean,
+  onProgress: (p: ScanProgress) => void,
+): Promise<ScanSummary> {
+  const channel = new Channel<ScanProgress>();
+  channel.onmessage = onProgress;
+  return invoke<ScanSummary>("start_scan", { path, crossFilesystems, onProgress: channel });
+}
+
+/** Turns a rejected invoke into a readable message. */
+export function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+// ── Smart Clean ───────────────────────────────────────────────────────────────
+
+export type Category =
+  | "system-cache"
+  | "dev-artifacts"
+  | "package-cache"
+  | "docker"
+  | "logs"
+  | "trash";
+export type Risk = "safe" | "review" | "caution";
+
+export const CATEGORY_LABELS: Record<Category, string> = {
+  "system-cache": "System & app caches",
+  "dev-artifacts": "Developer artifacts",
+  "package-cache": "Package manager caches",
+  docker: "Docker",
+  logs: "Logs & crash reports",
+  trash: "Trash",
+};
+
+export interface Rule {
+  id: string;
+  name: string;
+  description: string;
+  category: Category;
+  risk: Risk;
+  note?: string;
+  minAgeDays?: number;
+}
+
+export type Action =
+  | { type: "delete"; path: string }
+  | { type: "provider"; op: string };
+
+export interface CleanItem {
+  id: number;
+  label: string;
+  action: Action;
+  size: number;
+  files: number;
+  newestMtime: number | null;
+  risk: Risk;
+  permanent: boolean;
+  ruleId: string;
+  category: Category;
+}
+
+export interface Finding {
+  rule: Rule;
+  size: number;
+  error: string | null;
+  skippedRecent: number;
+  items: CleanItem[];
+}
+
+export interface AnalysisView {
+  findings: Finding[];
+  total: number;
+  durationMs: number;
+  warnings: string[];
+}
+
+export interface AnalyzeProgress {
+  step: string;
+  done: number;
+  total: number;
+  folders: number;
+}
+
+export function analyzeClean(
+  categories: string[],
+  onProgress: (p: AnalyzeProgress) => void,
+): Promise<AnalysisView> {
+  const channel = new Channel<AnalyzeProgress>();
+  channel.onmessage = onProgress;
+  return invoke<AnalysisView>("analyze_clean", { categories, onProgress: channel });
+}
+
+// ── Preview, cleaning and history ─────────────────────────────────────────────
+
+export type Mode = "dryRun" | "trash" | "permanent";
+
+export interface PlanEntry extends Omit<CleanItem, "id"> {
+  index: number;
+}
+
+export interface Refused {
+  label: string;
+  path: string | null;
+  message: string;
+}
+
+export interface PlanView {
+  planId: number;
+  entries: PlanEntry[];
+  refused: Refused[];
+  totalBytes: number;
+  trashBytes: number;
+  permanentBytes: number;
+}
+
+export type Outcome =
+  | { status: "trashed" }
+  | { status: "deleted" }
+  | { status: "skipped"; reason: string }
+  | { status: "failed"; error: string };
+
+export interface EntryResult {
+  label: string;
+  path: string | null;
+  size: number;
+  ruleId: string;
+  outcome: Outcome;
+}
+
+export interface CleanReport {
+  mode: Mode;
+  startedAt: number;
+  durationMs: number;
+  freedBytes: number;
+  cleaned: number;
+  skipped: number;
+  failed: number;
+  results: EntryResult[];
+}
+
+export interface CleanProgress {
+  done: number;
+  total: number;
+  current: string;
+}
+
+export interface HistoryRecord extends CleanReport {
+  version: number;
+  source: string;
+}
+
+export const previewClean = (itemIds: number[]) => invoke<PlanView>("preview_clean", { itemIds });
+export const previewPaths = (paths: string[]) => invoke<PlanView>("preview_paths", { paths });
+export const planFiles = (planId: number, index: number, limit = 500) =>
+  invoke<{ files: string[]; truncated: boolean }>("plan_files", { planId, index, limit });
+export const cleanHistory = () => invoke<HistoryRecord[]>("clean_history");
+
+export function executeClean(
+  planId: number,
+  mode: Mode,
+  confirmPermanent: boolean,
+  onProgress: (p: CleanProgress) => void,
+): Promise<CleanReport> {
+  const channel = new Channel<CleanProgress>();
+  channel.onmessage = onProgress;
+  return invoke<CleanReport>("execute_clean", { planId, mode, confirmPermanent, onProgress: channel });
+}
+
+// ── Finders ───────────────────────────────────────────────────────────────────
+
+export type FileType = "video" | "image" | "audio" | "archive" | "disk-image" | "installer" | "document" | "other";
+
+export const FILE_TYPES: { id: FileType; label: string; color: string }[] = [
+  { id: "video", label: "Videos", color: "hsl(348 70% 58%)" },
+  { id: "image", label: "Images", color: "hsl(32 85% 55%)" },
+  { id: "audio", label: "Audio", color: "hsl(280 55% 60%)" },
+  { id: "archive", label: "Archives", color: "hsl(190 65% 45%)" },
+  { id: "disk-image", label: "Disk images", color: "hsl(217 75% 58%)" },
+  { id: "installer", label: "Installers", color: "hsl(162 55% 42%)" },
+  { id: "document", label: "Documents", color: "hsl(95 45% 45%)" },
+  { id: "other", label: "Other", color: "hsl(220 10% 62%)" },
+];
+
+export interface TypeTotal {
+  fileType: FileType;
+  size: number;
+  files: number;
+}
+
+export const fileTypes = (id: number) => invoke<TypeTotal[]>("file_types", { id });
+
+export interface FoundFile {
+  path: string;
+  size: number;
+  mtime: number | null;
+  lastUsed: number | null;
+  fileType: FileType;
+}
+
+export interface FoundFiles {
+  roots: string[];
+  files: FoundFile[];
+}
+
+export interface DuplicateGroup {
+  size: number;
+  hash: string;
+  files: { path: string; mtime: number | null }[];
+  wasted: number;
+}
+
+export interface DuplicateReport {
+  groups: DuplicateGroup[];
+  filesConsidered: number;
+  filesHashed: number;
+  wasted: number;
+  durationMs: number;
+}
+
+export interface DuplicateProgress {
+  phase: "scan" | "partial" | "full";
+  done: number;
+  total: number;
+}
+
+export function largeFiles(
+  minSize: number,
+  limit: number,
+  fileType: FileType | null,
+  onProgress: (p: ScanProgress) => void,
+) {
+  const channel = new Channel<ScanProgress>();
+  channel.onmessage = onProgress;
+  return invoke<FoundFiles>("large_files", { minSize, limit, fileType, onProgress: channel });
+}
+
+export const oldFiles = (months: number, minSize: number) => invoke<FoundFiles>("old_files", { months, minSize });
+
+export function duplicates(root: string, minSize: number, onProgress: (p: DuplicateProgress) => void) {
+  const channel = new Channel<DuplicateProgress>();
+  channel.onmessage = onProgress;
+  return invoke<DuplicateReport>("duplicates", { root, minSize, onProgress: channel });
+}
+
+// ── Memory ────────────────────────────────────────────────────────────────────
+
+export interface AppMemory {
+  name: string;
+  memory: number;
+  pids: number[];
+  background: boolean;
+  canQuit: boolean;
+  note: string | null;
+}
+
+export interface MemoryReport {
+  status: { total: number; used: number; available: number; swapTotal: number; swapUsed: number };
+  apps: AppMemory[];
+  otherMemory: number;
+  quitSupported: boolean;
+}
+
+export const memoryStatus = (limit = 60) => invoke<MemoryReport>("memory_status", { limit });
+export const quitApplication = (app: AppMemory) =>
+  invoke<void>("quit_application", { request: { name: app.name, pids: app.pids } });
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+
+export interface SettingsView {
+  protected: string[];
+  settingsFile: string | null;
+  logFile: string | null;
+}
+
+export const getSettings = () => invoke<SettingsView>("get_settings");
+export const protectFolder = (path: string) => invoke<SettingsView>("protect_folder", { path });
+export const unprotectFolder = (path: string) => invoke<SettingsView>("unprotect_folder", { path });

@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Spacerise.Spacerise
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Spacerise contributors
+PublisherUrl: https://github.com/@REPO@
+PackageName: Spacerise
+PackageUrl: https://github.com/@REPO@
+License: MIT
+LicenseUrl: https://github.com/@REPO@/blob/main/LICENSE
+ShortDescription: See what fills your disk and free space safely.
+Description: >-
+  Spacerise shows what takes up space on your disk and helps you free it safely: files go to
+  the Recycle Bin, every clean is previewed, and system folders are never touched.
+  100% offline, no telemetry.
+Tags:
+  - disk-space
+  - cleaner
+  - disk-usage
+  - duplicates
+  - treemap
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

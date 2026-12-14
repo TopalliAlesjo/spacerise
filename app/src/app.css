@@ -1,0 +1,328 @@
+/* Design tokens. Light theme by default; dark follows the OS unless the user picks one. */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f4;
+  --surface-3: #e3e7ed;
+  --text: #16181d;
+  --text-muted: #565d6b;
+  --border: #d6dbe2;
+  --border-strong: #b9c0cb;
+  --accent: #1f5fd6;
+  --accent-hover: #1a50b5;
+  --accent-active: #164399;
+  --accent-soft: #e3ecff;
+  --on-accent: #ffffff;
+  --safe: #13783a;
+  --safe-soft: #e1f4e8;
+  --review: #855400;
+  --review-soft: #fdf1d8;
+  --danger: #c02a2a;
+  --danger-hover: #a52323;
+  --danger-active: #8c1d1d;
+  --danger-soft: #fde7e7;
+  --on-danger: #ffffff;
+  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 10%);
+  --radius: 10px;
+  --sidebar: #eceff3;
+  --shadow-dialog: 0 24px 64px rgb(16 24 40 / 22%), 0 2px 8px rgb(16 24 40 / 8%);
+  --backdrop: rgb(16 20 28 / 42%);
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    Ubuntu,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #111317;
+  --surface: #1a1d23;
+  --surface-2: #242830;
+  --surface-3: #2e333c;
+  --text: #e8eaee;
+  --text-muted: #9aa1ad;
+  --border: #343a44;
+  --border-strong: #4a5260;
+  --accent: #5b8cff;
+  --accent-hover: #7aa2ff;
+  --accent-active: #96b6ff;
+  --accent-soft: #1e2a45;
+  --on-accent: #0b1020;
+  --safe: #3ec27a;
+  --safe-soft: #16301f;
+  --review: #e2a93b;
+  --review-soft: #352a12;
+  --danger: #f06a6a;
+  --danger-hover: #f48585;
+  --danger-active: #f7a0a0;
+  --danger-soft: #3a1c1c;
+  --on-danger: #1a0808;
+  --shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 4%);
+  --backdrop: rgb(4 6 10 / 62%);
+  --sidebar: #15171c;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111317;
+    --surface: #1a1d23;
+    --surface-2: #242830;
+    --surface-3: #2e333c;
+    --text: #e8eaee;
+    --text-muted: #9aa1ad;
+    --border: #343a44;
+    --border-strong: #4a5260;
+    --accent: #5b8cff;
+    --accent-hover: #7aa2ff;
+    --accent-active: #96b6ff;
+    --accent-soft: #1e2a45;
+    --on-accent: #0b1020;
+    --safe: #3ec27a;
+    --safe-soft: #16301f;
+    --review: #e2a93b;
+    --review-soft: #352a12;
+    --danger: #f06a6a;
+    --danger-hover: #f48585;
+    --danger-active: #f7a0a0;
+    --danger-soft: #3a1c1c;
+    --on-danger: #1a0808;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-dialog: 0 24px 64px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 4%);
+    --backdrop: rgb(4 6 10 / 62%);
+    --sidebar: #15171c;
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  user-select: none;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Buttons. Every variant defines its own hover and pressed colors, so a generic rule can
+   never paint over them (the old bug: a red button turning light gray on hover). */
+.btn {
+  --btn-bg: var(--surface);
+  --btn-bg-hover: var(--surface-2);
+  --btn-bg-active: var(--surface-3);
+  --btn-fg: var(--text);
+  --btn-border: var(--border);
+  --btn-border-hover: var(--border-strong);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--btn-border);
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--btn-bg-hover);
+  border-color: var(--btn-border-hover);
+}
+
+.btn:active:not(:disabled) {
+  background: var(--btn-bg-active);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  --btn-bg: var(--accent);
+  --btn-bg-hover: var(--accent-hover);
+  --btn-bg-active: var(--accent-active);
+  --btn-fg: var(--on-accent);
+  --btn-border: var(--accent);
+  --btn-border-hover: var(--accent-hover);
+  box-shadow: var(--shadow);
+}
+
+.btn.danger {
+  --btn-bg: var(--danger);
+  --btn-bg-hover: var(--danger-hover);
+  --btn-bg-active: var(--danger-active);
+  --btn-fg: var(--on-danger);
+  --btn-border: var(--danger);
+  --btn-border-hover: var(--danger-hover);
+  box-shadow: var(--shadow);
+}
+
+.btn.ghost {
+  --btn-bg: transparent;
+  --btn-border: transparent;
+  --btn-border-hover: transparent;
+}
+
+.btn.small {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.badge.safe {
+  background: var(--safe-soft);
+  color: var(--safe);
+}
+
+.badge.review {
+  background: var(--review-soft);
+  color: var(--review);
+}
+
+.badge.caution {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge.neutral {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+input[type="text"],
+input[type="number"],
+select {
+  font: inherit;
+  color: var(--text);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+input[type="text"]:hover,
+input[type="number"]:hover,
+select:hover {
+  border-color: var(--border-strong);
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Checkboxes and radio buttons in the theme color, a little larger to hit. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.selectable {
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

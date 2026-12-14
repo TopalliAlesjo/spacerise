@@ -1,0 +1,318 @@
+<script lang="ts">
+  import Icon from "../components/Icon.svelte";
+  import UsageBar from "../components/UsageBar.svelte";
+  import * as api from "../lib/api";
+  import { formatBytes, formatPercent } from "../lib/format";
+  import { ui } from "../lib/app.svelte";
+
+  let report = $state<api.MemoryReport | null>(null);
+  let error = $state("");
+  let showBackground = $state(false);
+  let confirming = $state<api.AppMemory | null>(null);
+  let quitting = $state("");
+  let message = $state("");
+  let dialog = $state<HTMLDialogElement>();
+
+  async function refresh() {
+    try {
+      report = await api.memoryStatus(60);
+      error = "";
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+
+  // Live view: refresh every 3 seconds while the page is open.
+  $effect(() => {
+    refresh();
+    const timer = setInterval(refresh, 3000);
+    return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    if (confirming) dialog?.showModal();
+  });
+
+  const apps = $derived(report ? report.apps.filter((a) => showBackground || !a.background).slice(0, 25) : []);
+  const largest = $derived(apps.length ? apps[0].memory : 1);
+  const pressure = $derived(
+    report && report.status.total > 0 ? report.status.available / report.status.total : 1,
+  );
+  const monitorName = $derived(
+    ui.os === "macos" ? "Activity Monitor" : ui.os === "windows" ? "Task Manager" : "your system monitor",
+  );
+
+  async function quit() {
+    const app = confirming;
+    if (!app) return;
+    dialog?.close();
+    confirming = null;
+    quitting = app.name;
+    message = "";
+    try {
+      await api.quitApplication(app);
+      message = `${app.name} was asked to quit. If it has unsaved work, check its window.`;
+      setTimeout(refresh, 1500);
+    } catch (e) {
+      message = api.errorMessage(e);
+    } finally {
+      quitting = "";
+    }
+  }
+</script>
+
+<section class="page">
+  <header>
+    <h1>Memory</h1>
+    <p class="muted">Which apps use your RAM. Quitting the ones you are not using is what really frees memory.</p>
+  </header>
+
+  {#if error}<p class="error">{error}</p>{/if}
+
+  {#if report}
+    {@const s = report.status}
+    <div class="card gauge">
+      <div class="numbers">
+        <div>
+          <span class="big">{formatBytes(s.used)}</span>
+          <span class="muted">used of {formatBytes(s.total)} ({formatPercent(s.used, s.total)})</span>
+        </div>
+        <span class="badge {pressure < 0.1 ? 'caution' : pressure < 0.25 ? 'review' : 'safe'}">
+          {pressure < 0.1 ? "Memory is tight" : pressure < 0.25 ? "Getting full" : "Plenty available"}
+        </span>
+      </div>
+      <UsageBar used={s.used} total={s.total} height={10} />
+      <div class="sub muted">
+        <span><strong>{formatBytes(s.available)}</strong> available</span>
+        {#if s.swapTotal > 0}<span>Swap: {formatBytes(s.swapUsed)} of {formatBytes(s.swapTotal)}</span>{/if}
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <h2>Apps using the most memory</h2>
+      {#if ui.os === "macos"}
+        <label class="toggle"><input type="checkbox" bind:checked={showBackground} /> Show background processes</label>
+      {/if}
+    </div>
+
+    {#if message}<p class="note" role="status"><Icon name="check" size={14} /> {message}</p>{/if}
+
+    <ul class="card apps">
+      {#each apps as app (app.name)}
+        <li>
+          <span class="name" title={app.name}>{app.name}</span>
+          <span class="share"><span class="fill" style:width="{(app.memory / largest) * 100}%"></span></span>
+          <span class="mem">{formatBytes(app.memory)}</span>
+          <span class="procs muted">{app.pids.length > 1 ? `${app.pids.length} processes` : ""}</span>
+          <span class="action">
+            {#if app.canQuit}
+              <button class="btn small" disabled={quitting === app.name} onclick={() => (confirming = app)}>
+                {quitting === app.name ? "Quitting…" : "Quit"}
+              </button>
+            {:else}
+              <span class="muted small" title={app.note ?? ""}>{app.note}</span>
+            {/if}
+          </span>
+        </li>
+      {/each}
+    </ul>
+
+    <p class="muted small explain">
+      <Icon name="shield" size={14} />
+      Spacerise never force-quits and never touches system processes: apps are asked to quit, exactly like
+      choosing Quit in their menu, so they can ask you to save. "RAM cleaner" tricks are left out on purpose:
+      your system uses free memory as a cache and manages it better than any purge.
+      {#if !report.quitSupported}To quit an app on this system, use the app itself or {monitorName}.{/if}
+    </p>
+  {:else if !error}
+    <p class="muted">Reading memory…</p>
+  {/if}
+</section>
+
+{#if confirming}
+  <dialog bind:this={dialog} onclose={() => (confirming = null)} aria-labelledby="quit-title">
+    <div class="sheet">
+      <h2 id="quit-title">Quit {confirming.name}?</h2>
+      <p class="muted">
+        {confirming.name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask
+        you first. This frees about <strong>{formatBytes(confirming.memory)}</strong>.
+      </p>
+      <div class="actions">
+        <button class="btn" onclick={() => dialog?.close()}>Cancel</button>
+        <button class="btn primary" onclick={quit}>Quit {confirming.name}</button>
+      </div>
+    </div>
+  </dialog>
+{/if}
+
+<style>
+  .page {
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 980px;
+  }
+
+  header p {
+    margin: 4px 0 0;
+  }
+
+  .gauge {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px 20px;
+  }
+
+  .numbers {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .big {
+    font-size: 26px;
+    font-weight: 700;
+    margin-right: 8px;
+  }
+
+  .sub {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+
+  .sub strong {
+    color: var(--text);
+  }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 6px;
+  }
+
+  .toolbar h2 {
+    font-size: 15px;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .apps {
+    list-style: none;
+    margin: 0;
+    padding: 4px 0;
+  }
+
+  .apps li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 120px 76px 96px 170px;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 16px;
+  }
+
+  .apps li:hover {
+    background: var(--surface-2);
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .share {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+
+  .mem {
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .procs,
+  .small {
+    font-size: 12px;
+  }
+
+  .action {
+    display: flex;
+    justify-content: flex-end;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--safe);
+    font-size: 13px;
+  }
+
+  .explain {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0;
+  }
+
+  .error {
+    color: var(--danger);
+  }
+
+  dialog {
+    width: min(460px, calc(100vw - 48px));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  dialog::backdrop {
+    background: var(--backdrop);
+  }
+
+  .sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 22px 24px;
+  }
+
+  .sheet p {
+    margin: 0;
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+</style>

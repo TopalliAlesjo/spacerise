@@ -1,0 +1,187 @@
+<div align="center">
+
+<img src="app/app-icon.svg" width="96" alt="Spacerise logo">
+
+# Spacerise
+
+**See what fills your disk. Free space without breaking anything.**
+
+[![CI](https://github.com/TopalliAlesjo/spacerise/actions/workflows/ci.yml/badge.svg)](https://github.com/TopalliAlesjo/spacerise/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![macOS · Windows · Linux](https://img.shields.io/badge/platforms-macOS%20·%20Windows%20·%20Linux-informational)
+
+**🔒 100% offline · no telemetry · no account · nothing leaves your computer**
+
+<!-- DEMO GIF GOES HERE. Record Overview → Space map → Smart Clean → Review, save it as
+     docs/demo.gif, then replace this comment with:
+<img src="docs/demo.gif" width="820" alt="Spacerise demo: scanning a disk, exploring the treemap and cleaning safely">
+-->
+
+</div>
+
+---
+
+Spacerise is a free, open-source disk cleaner for **macOS, Windows and Linux**, with a
+desktop app and a command-line tool built on the same Rust engine.
+
+- **See** what takes up space with an interactive treemap and a sortable list. It scans
+  a million files in about two seconds on a modern SSD.
+- **Find** what is safe to remove: app caches, `node_modules`, Rust `target/`, Xcode
+  DerivedData, package manager caches, Docker leftovers, old logs, large and old files, and
+  duplicates.
+- **Free** space knowing exactly what will happen. Files go to the trash, every clean is
+  previewed, and system folders are never touched.
+- **Free memory** the honest way: see which apps use your RAM and quit the ones you don't
+  need, gracefully, so they can still ask you to save (macOS and Windows).
+
+<!-- SCREENSHOTS GO HERE. Save docs/screenshot-map.png and docs/screenshot-clean.png, then use:
+<p align="center">
+  <img src="docs/screenshot-map.png" width="49%" alt="Space map with treemap and list">
+  <img src="docs/screenshot-clean.png" width="49%" alt="Smart Clean with risk levels">
+</p>
+`npm run dev:mock` in app/ shows the UI with demo data, handy for clean screenshots. -->
+
+## Install
+
+Download the file for your system from the
+[releases page](https://github.com/TopalliAlesjo/spacerise/releases/latest) (the repository is private:
+sign in to GitHub with an account that has access).
+
+| System | Desktop app | Command line |
+|---|---|---|
+| **macOS** (Apple Silicon) | `Spacerise_*_aarch64.dmg` | `spacerise-cli-*-aarch64-apple-darwin.tar.gz` |
+| **macOS** (Intel) | `Spacerise_*_x64.dmg` | `spacerise-cli-*-x86_64-apple-darwin.tar.gz` |
+| **Windows** | `Spacerise_*_x64-setup.exe` or `.msi` | `spacerise-cli-*-x86_64-pc-windows-msvc.zip` |
+| **Linux** | `.AppImage`, `.deb` or `.rpm` | `spacerise-cli-*-x86_64-unknown-linux-gnu.tar.gz` |
+
+Each release also has a `SHA256SUMS.txt` file to check the downloads. With the GitHub CLI:
+`gh release download --repo TopalliAlesjo/spacerise --pattern '*.dmg'`.
+
+Homebrew, winget and Scoop manifests are generated for every release too (see
+[packaging/README.md](packaging/README.md)); they only work once the repository is public,
+because package managers download anonymously.
+
+> [!NOTE]
+> Until the app is signed, macOS shows "cannot be opened because the developer cannot be
+> verified" the first time. Right-click Spacerise in Applications and choose **Open**.
+> Windows SmartScreen may ask you to click **More info → Run anyway**.
+
+## Why it's safe
+
+Cleaning tools can do damage. Spacerise is built so that the safe path is the only
+easy path.
+
+1. **The trash first.** Files and folders are moved to the system trash, so you can restore
+   them. Permanent deletion is a separate choice, and you have to type `DELETE` to confirm it.
+2. **You always see the plan.** Before anything happens you get the exact list of paths and
+   sizes, and you can expand any folder to see every file. A **dry run** shows the result
+   without changing anything.
+3. **A protected list that cannot be bypassed.** Every path goes through a safety guard,
+   and the cleaner only accepts paths the guard approved (enforced by Rust's type system).
+   The guard runs again right before each deletion. It never touches:
+   - system folders: `/System`, `/usr`, `/etc`, `C:\Windows`, `Program Files`, …
+   - other users' files
+   - passwords and keys: keychains, `~/.ssh`, `~/.gnupg`, cloud CLI tokens, …
+   - your photo and music libraries, Mail, Messages, iCloud Drive
+   - app data, except the cache folders that a cleaning rule names
+   - anything in a git repository that is not ignored by `.gitignore`, and `.git` itself
+   - anything that changed since you reviewed it
+   - any folder you protect yourself in Settings (`spacerise protect add <folder>`)
+4. **Careful scanning.** Symbolic links are never followed. Hard links are counted once.
+   Other disks mounted inside a folder are not entered. Cloud files (iCloud, OneDrive,
+   Dropbox) that are not on your disk are **never downloaded**: they are marked "cloud only".
+5. **Risk levels.** Each cleaning rule is marked **Safe**, **Review** or **Caution**. Only
+   Safe items are pre-selected, and permanent actions (such as Docker prune) never are.
+6. **A log of every clean.** What, when and how much, kept on your computer (`spacerise history`).
+7. **No admin rights, ever.** Spacerise never asks for `sudo` or administrator access.
+
+The design choices behind all this are in [DECISIONS.md](DECISIONS.md), and the safety
+tests are in [`core/tests/safety.rs`](core/tests/safety.rs).
+
+## Privacy
+
+Spacerise works **100% offline**. It has **no telemetry, no analytics, no crash reporting
+and no update checks**, and it sends **no data** to any server. Besides opening Finder,
+Explorer or System Settings when you click a button that says so, the only programs it ever
+starts are Docker and Xcode's `simctl`, and only to ask them about their own data.
+
+## Command line
+
+```bash
+spacerise scan ~/Projects               # what takes up space, as a tree
+spacerise disks                         # total, used and free space per disk
+spacerise analyze                       # what Smart Clean could free (deletes nothing)
+spacerise clean --category node_modules --dry-run
+spacerise clean --category package-cache          # asks before moving to the trash
+spacerise duplicates ~/Pictures
+spacerise large ~ --min-size 1GB --type video
+spacerise old --months 6                # Downloads and Desktop
+spacerise remove ~/Downloads/old.iso    # previewed, moved to the trash
+spacerise memory                        # RAM use and the apps using the most
+spacerise history
+```
+
+Every command accepts `--json` for scripts. `clean` and `remove` need `--yes` when they
+are not run in a terminal, and `--permanent` to skip the trash.
+
+## What Smart Clean knows
+
+| Category | Examples |
+|---|---|
+| System & app caches | `~/Library/Caches` (macOS), `%TEMP%`, Explorer thumbnails (Windows), `~/.cache` (Linux, XDG-aware) |
+| Developer artifacts | `node_modules`, Rust `target/`, `__pycache__`, `.venv`, `.gradle`, `.next`, `.svelte-kit`, `.nuxt`, `.turbo`, Gradle/Flutter `build/`, Swift `.build`, Xcode DerivedData and caches, unavailable iOS simulators, and more |
+| Package caches | npm, pnpm, Yarn, Bun, pip, uv, Poetry, Cargo, Homebrew, Go, Deno, Composer, NuGet, Gradle, Maven, CocoaPods, Playwright and Puppeteer browsers |
+| Docker | unused images, stopped containers, build cache, unused volumes (via `docker system df`) |
+| Logs | old app logs and crash reports |
+| Trash | size of the trash, with an option to empty it |
+
+Plus **large files** (any size threshold), **old files** in Downloads and Desktop, and
+**duplicates** (size, then partial hash, then full BLAKE3 hash).
+
+Rules are plain TOML files in [`core/rules/`](core/rules), one per OS. Adding one is a small
+pull request: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## How it compares
+
+Facts from each project's website or repository, December 2026. Corrections are welcome.
+
+| | License | macOS | Windows | Linux | Interface | Main purpose |
+|---|---|:-:|:-:|:-:|---|---|
+| **Spacerise** | MIT | ✓ | ✓ | ✓ | GUI + CLI | disk map, rule-based cleaning, duplicates |
+| [WinDirStat](https://github.com/windirstat/windirstat) | GPL-3.0 | | ✓ | | GUI | disk usage treemap |
+| [ncdu](https://dev.yorhel.nl/ncdu) | MIT | ✓ | | ✓ | terminal UI | disk usage browser |
+| [dua-cli](https://github.com/Byron/dua-cli) | MIT | ✓ | ✓ | ✓ | CLI + terminal UI | disk usage, interactive deletion |
+| [dust](https://github.com/bootandy/dust) | Apache-2.0 | ✓ | ✓ | ✓ | CLI | disk usage tree |
+| [BleachBit](https://github.com/bleachbit/bleachbit) | GPL-3.0 | | ✓ | ✓ | GUI + CLI | cache and privacy cleaner |
+| [Czkawka](https://github.com/qarmin/czkawka) | MIT (GTK, CLI) / GPL-3.0 (Krokiet) | ✓ | ✓ | ✓ | GUI + CLI | duplicates and similar files |
+| [DaisyDisk](https://daisydiskapp.com) | proprietary | ✓ | | | GUI | disk usage map |
+
+## Development
+
+Requirements: Rust (stable), Node.js 20.19+ or 22.12+, and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+
+```bash
+cargo test --workspace                  # all Rust tests (temp folders only, never your files)
+cargo run -p spacerise -- scan .        # the CLI
+
+cd app && npm install
+npm run tauri dev                       # the desktop app with hot reload
+npm run dev:mock                        # the UI in a browser with fake data
+```
+
+The project layout:
+
+```
+core/   the engine: scanning, rules, safety guard, cleaning, finders (no UI code)
+cli/    the `spacerise` command
+app/    the desktop app: Svelte frontend, Tauri v2 shell in app/src-tauri
+core/rules/   cleaning rules, one TOML file per OS
+```
+
+Benchmarks and how to run them: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Releases: push a `v*` tag; see [packaging/README.md](packaging/README.md).
+
+## License
+
+[MIT](LICENSE) © Spacerise contributors

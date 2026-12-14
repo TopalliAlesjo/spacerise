@@ -1,0 +1,50 @@
+//! Tauri shell for Spacerise. All real work lives in `spacerise-core`;
+//! this crate only exposes it to the frontend through commands.
+
+mod commands;
+mod state;
+
+use commands::{clean, finders, memory, scan, settings, system};
+
+/// Builds and runs the desktop application.
+pub fn run() {
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(state::AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            system::engine_info,
+            system::list_disks,
+            system::user_folders,
+            system::full_disk_access,
+            system::open_full_disk_access_settings,
+            system::reveal_path,
+            scan::start_scan,
+            scan::cancel_operation,
+            scan::current_scan,
+            scan::list_children,
+            scan::node_path,
+            scan::treemap,
+            clean::analyze_clean,
+            clean::preview_clean,
+            clean::preview_paths,
+            clean::plan_files,
+            clean::execute_clean,
+            clean::clean_history,
+            finders::large_files,
+            finders::old_files,
+            finders::duplicates,
+            finders::file_types,
+            memory::memory_status,
+            memory::quit_application,
+            settings::get_settings,
+            settings::protect_folder,
+            settings::unprotect_folder,
+        ])
+        .run(tauri::generate_context!());
+
+    if let Err(err) = result {
+        // Nothing to recover at this point: report and exit with a failure code.
+        eprintln!("Spacerise failed to start: {err}");
+        std::process::exit(1);
+    }
+}

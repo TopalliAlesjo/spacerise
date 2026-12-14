@@ -1,0 +1,173 @@
+# Rules for macOS. Variables: {home}, {library} (= ~/Library), {cache} (= ~/Library/Caches),
+# {data} (= ~/Library/Application Support), {temp} (your per-user temporary folder).
+
+# ── System & app caches ───────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.user-caches"
+name = "App caches"
+description = "Caches that apps keep in ~/Library/Caches. Apps rebuild them as needed; the first launch afterwards can be slower."
+category = "system-cache"
+risk = "safe"
+paths = ["{cache}/*"]
+# Apple's own caches and iCloud state are left alone.
+exclude = ["com.apple.*", "CloudKit", "Cloud*", "FamilyCircle", "*.keychain*"]
+note = "Quit apps before cleaning their caches."
+
+[[rule]]
+id = "macos.temp"
+name = "Temporary files"
+description = "Your per-user temporary folder. Only items untouched for 3 days are offered."
+category = "system-cache"
+risk = "review"
+paths = ["{temp}/*"]
+min_age_days = 3
+
+# ── Developer ─────────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.xcode-derived-data"
+name = "Xcode DerivedData"
+description = "Xcode build products and indexes. Xcode rebuilds them; the next build of each project takes longer."
+category = "dev-artifacts"
+risk = "safe"
+paths = ["{library}/Developer/Xcode/DerivedData/*"]
+
+[[rule]]
+id = "macos.xcode-device-support"
+name = "Xcode device support files"
+description = "Debug symbols copied from iPhones and iPads you connected. Xcode copies them again when the device is reconnected."
+category = "dev-artifacts"
+risk = "review"
+paths = ["{library}/Developer/Xcode/iOS DeviceSupport/*", "{library}/Developer/Xcode/watchOS DeviceSupport/*"]
+min_age_days = 90
+
+[[rule]]
+id = "macos.xcode-archives"
+name = "Xcode archives"
+description = "App builds you archived for distribution. They are needed to symbolicate crash reports of those builds."
+category = "dev-artifacts"
+risk = "caution"
+paths = ["{library}/Developer/Xcode/Archives/*"]
+min_age_days = 180
+
+[[rule]]
+id = "macos.ios-simulators"
+name = "Unavailable iOS simulators"
+description = "Simulators whose iOS runtime is no longer installed, so they cannot run anyway. Removed with `xcrun simctl delete unavailable`."
+category = "dev-artifacts"
+risk = "safe"
+provider = "ios-simulators"
+note = "Deleted permanently by Xcode's simctl tool."
+
+# ── Package manager caches ────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.npm-cache"
+name = "npm cache"
+description = "Packages downloaded by npm. npm downloads them again when needed."
+category = "package-cache"
+risk = "safe"
+paths = ["{home}/.npm/_cacache"]
+
+[[rule]]
+id = "macos.pnpm-store"
+name = "pnpm store"
+description = "Shared package store of pnpm. Installed projects keep working; pnpm downloads packages again for new installs."
+category = "package-cache"
+risk = "review"
+paths = ["{library}/pnpm/store"]
+
+[[rule]]
+id = "macos.yarn-cache"
+name = "Yarn cache"
+description = "Packages downloaded by Yarn."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/Yarn"]
+
+[[rule]]
+id = "macos.pip-cache"
+name = "pip cache"
+description = "Python packages downloaded by pip."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/pip"]
+
+[[rule]]
+id = "macos.homebrew-cache"
+name = "Homebrew downloads"
+description = "Installers downloaded by Homebrew. Installed formulae are not affected."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/Homebrew"]
+
+[[rule]]
+id = "macos.cocoapods-cache"
+name = "CocoaPods cache"
+description = "Pods downloaded by CocoaPods."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/CocoaPods"]
+
+[[rule]]
+id = "macos.go-build-cache"
+name = "Go build cache"
+description = "Compiled Go packages. `go build` recreates them."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/go-build"]
+
+[[rule]]
+id = "macos.xcode-cache"
+name = "Xcode caches"
+description = "Caches kept by Xcode and the iOS Simulator. Xcode recreates them as needed."
+category = "dev-artifacts"
+risk = "safe"
+paths = ["{cache}/com.apple.dt.Xcode", "{library}/Developer/CoreSimulator/Caches"]
+note = "Quit Xcode first."
+
+[[rule]]
+id = "macos.playwright-browsers"
+name = "Playwright browsers"
+description = "Browsers downloaded by Playwright for testing. `npx playwright install` downloads them again."
+category = "package-cache"
+risk = "review"
+paths = ["{cache}/ms-playwright"]
+
+[[rule]]
+id = "macos.python-uv-poetry"
+name = "uv and Poetry caches"
+description = "Python packages downloaded by uv and Poetry."
+category = "package-cache"
+risk = "safe"
+paths = ["{home}/.cache/uv", "{cache}/pypoetry"]
+
+[[rule]]
+id = "macos.deno-cache"
+name = "Deno cache"
+description = "Modules downloaded by Deno."
+category = "package-cache"
+risk = "safe"
+paths = ["{cache}/deno"]
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.user-logs"
+name = "App logs"
+description = "Log files written by apps in ~/Library/Logs. Only logs older than 7 days are offered."
+category = "logs"
+risk = "safe"
+paths = ["{library}/Logs/*"]
+exclude = ["DiagnosticReports"]
+min_age_days = 7
+
+[[rule]]
+id = "macos.crash-reports"
+name = "Crash reports"
+description = "Reports saved when apps crashed. Only reports older than 7 days are offered."
+category = "logs"
+risk = "safe"
+paths = ["{library}/Logs/DiagnosticReports/*"]
+min_age_days = 7

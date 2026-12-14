@@ -1,0 +1,294 @@
+# Design decisions
+
+A log of choices that were ambiguous, with the reason behind each one.
+When in doubt, Spacerise picks the **safest** and **simplest** option.
+
+## D1 — Workspace layout
+
+`core/` (library, no UI), `cli/` (binary `spacerise`), `app/` (Svelte frontend) with
+`app/src-tauri/` (Tauri crate). `default-members` are `core` and `cli`, so a plain
+`cargo build` does not need the frontend or WebKitGTK; CI uses `--workspace`.
+
+## D2 — Directory walker: `ignore` instead of `jwalk`
+
+The brief suggested `jwalk` or `ignore`. As of August 2026 `jwalk` is deprecated by its
+author in favour of `dua-core`, which shipped seven major versions in four months.
+Starting a new project on a deprecated crate, or on one whose API is still moving that fast,
+is the riskier choice.
+
+`ignore` (the walker behind ripgrep) is mature and widely used, and provides
+`WalkParallel` with: no symlink following by default, `same_file_system`, pruning through
+`filter_entry`, and early stop through `WalkState::Quit` (used for cancellation).
+All of its filters (gitignore, hidden files) are switched off for disk scanning.
+Its `gitignore` matcher is reused by the safety guard to decide whether a file inside a
+git repository is ignored, so it costs no extra dependency.
+
+The walker sits behind an internal interface in `core::scan`, so `dua-core` can be
+benchmarked and adopted later without touching callers.
+
+## D3 — Package manager: npm
+
+`pnpm` is not installed on the development machine and npm ships with Node.
+The Tauri CLI is a dev dependency (`@tauri-apps/cli`), so nothing is installed globally.
+
+## D4 — Plain Svelte 5 + Vite, no SvelteKit
+
+The app is a single window with client-side views. SvelteKit adds routing and an adapter
+that a desktop app does not need.
+
+## D5 — TypeScript 6
+
+TypeScript 7 is the latest release, but `svelte-check` 4.8 supports TypeScript 5, 6 or
+7.1+, so TypeScript is pinned to `~6.0`.
+
+## D6 — Bundle identifier `dev.spacerise.desktop`
+
+Tauri uses the identifier for the app data folder, so it should not change later.
+It does not end in `.app`, which clashes with the macOS bundle extension.
+
+## D7 — Lints
+
+`unsafe_code` is denied workspace-wide. `clippy::unwrap_used` and `clippy::expect_used`
+warn (and CI turns warnings into errors) outside tests.
+
+## D8 — Minimum OS versions
+
+macOS 11+, Windows 10+, Linux distributions with WebKitGTK 4.1 (for example Ubuntu 22.04+):
+these are the Tauri v2 requirements.
+
+## D9 — Repository
+
+The project lives in the private repository `TopalliAlesjo/spacerise`. Package-manager
+instructions stay in `packaging/README.md` for when it becomes public.
+
+## D10 — What sizes mean
+
+"Size" is the space allocated on disk (`st_blocks × 512` on macOS and Linux), so sparse
+files, cloud placeholders and APFS clones are not over-counted. "Logical size" counts file
+contents only; a directory entry adds no logical size. Windows shows the logical size,
+because stable Rust has no cheap way to read the allocation size there.
+Sizes are shown in decimal units (1 GB = 10⁹ bytes), like Finder.
+
+## D11 — Hard links
+
+Files with more than one hard link are de-duplicated by `(device, inode)`: the link whose
+path sorts first keeps the size, the others count as zero and are flagged. On Windows,
+stable Rust exposes no file id without opening each file, so hard links are counted per
+link. Most Windows hard links live in `C:\Windows`, which Spacerise never cleans.
+
+## D12 — Cloud files are never downloaded
+
+The scanner only reads metadata. Cloud placeholders are detected with `SF_DATALESS` on
+macOS and the `RECALL_ON_DATA_ACCESS` / `RECALL_ON_OPEN` / `OFFLINE` attributes on Windows,
+and count as zero bytes on disk. On macOS a cloud-only *directory* is not even listed,
+because listing it can make the File Provider fetch its contents; this costs one extra
+`lstat` per directory on macOS. Linux has no standard placeholder flag.
+
+## D13 — Other file systems and the macOS data volume
+
+Scans stay on the root's file system; mount points below it are shown but not entered.
+On macOS the startup disk "/" is a read-only system volume and user data lives on
+`/System/Volumes/Data` (joined through firmlinks), so the disk list scans that volume
+when the user picks the startup disk.
+
+## D14 — Scan memory
+
+A 1,000,000-file scan peaks around 200 MB (480 MB in the first version); the finished tree
+holds about 80 MB.
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## D15 — Treemap only, drawn on canvas
+
+The space map is a squarified treemap (`d3-hierarchy` for layout only) drawn on a
+`<canvas>`, two levels deep, with the largest 120 entries per level and the rest merged
+into one block. One view done well beats two; a sunburst can come later. The list beside
+the map is the keyboard- and screen-reader-accessible view of the same data, and the map
+itself is a listbox (hidden options with `aria-activedescendant`) navigable with the arrows.
+
+## D16 — Mock backend for UI work
+
+`npm run dev:mock` runs the frontend in a normal browser against fake data
+(`app/src/dev/mock.ts`, via `@tauri-apps/api/mocks`). It lets contributors work on the UI
+without touching real files or triggering OS permission prompts. It is only loaded in
+`--mode mock` and is not part of release builds.
+
+## D17 — Cancelling a scan blocked by the OS
+
+On macOS, reading a protected folder for the first time can block until the user answers a
+permission prompt. Cancel returns the UI immediately and the late result is discarded; the
+backend thread finishes on its own once the OS call returns.
+
+## D18 — Rules are data; providers are code
+
+Rule files (`core/rules/*.toml`) can only describe *where* to look (`paths` with a leading
+variable, or a `dir_name` with marker files) and *how risky* it is. Unknown fields are
+rejected, so a rule cannot smuggle in a command. The three things that need an external
+tool (Docker, emptying the trash, deleting unavailable iOS simulators) are built-in
+providers that a rule can only name. Rule files live in `core/rules/` so the core crate
+stays self-contained; users can add files in `<config dir>/rules/`, and a user rule can
+never replace a bundled rule id.
+
+## D19 — Overlapping rules
+
+When two rules find the same folder (for example `{cache}/*` and `{cache}/pip`) or one
+folder inside another, the more specific rule keeps it: providers, then exact paths, then
+project folders, then wildcard paths. Nothing is counted twice.
+
+## D20 — Searching for developer artifacts
+
+One parallel walk over the home folder finds every `dir_name` rule at once. It skips app
+data, caches, the trash, hidden tool folders directly in the home folder (`.rustup`,
+`.npm`, ...), `.git`, the inside of `node_modules`, and cloud-only folders. A matched folder
+is not entered. Items modified more recently than the rule's `min_age_days` are not offered.
+
+## D21 — What is selected by default
+
+Only items marked Safe that go to the trash are pre-selected. Review and Caution items, and
+anything permanent (Docker, emptying the trash, simulators), must be ticked by hand.
+Only files owned by the current user are ever offered (Unix), which keeps shared folders
+like `/tmp` safe.
+
+## D22 — Trash by default, and how
+
+Files and folders go to the system trash through the `trash` crate. On macOS it uses
+`NSFileManager` instead of asking Finder via AppleScript: no "Spacerise wants to control
+Finder" prompt, at the cost of Finder's "Put Back" menu item (items can still be dragged
+back). Permanent deletion needs both the `Permanent` mode and an explicit confirmation
+(typing `delete` in the CLI, `DELETE` in the app). Actions that can never go to the trash
+(Docker prune, emptying the trash, deleting simulators) are always marked permanent and
+need the same confirmation. On macOS, emptying the trash removes the contents of `~/.Trash`
+(Full Disk Access needed); trashes on other volumes are not touched.
+
+## D23 — The safety guard and the `Approved` type
+
+Every deletion goes through `SafetyGuard::approve`, which returns an `Approved` value that
+nothing else can construct; the cleaner only accepts `Approved` paths, and re-runs the guard
+immediately before touching each one. Paths are checked both as given and with their parent
+folders' symlinks resolved, so a symlinked folder cannot smuggle in a system path. A symlink
+item is removed as a link; its target is never touched. Items proposed by a rule may clean
+inside app-data folders (`~/Library`, `AppData`, `~/.config`) that the rule targets; paths the
+user picks by hand may not.
+
+## D24 — Git repositories
+
+Inside a git work tree only paths ignored by `.gitignore` (and `.git/info/exclude`) can be
+cleaned. Untracked files that are not ignored are protected too: they are likely work in
+progress. The global git excludes file is not read, so fewer things count as ignored, which
+is the safer error. `.git` folders, repository roots, and (for folders picked by hand) any
+folder that contains a repository are refused. Spacerise does not run `git`.
+
+## D25 — "Databases of apps in use"
+
+Detecting open files portably needs elevated privileges on some systems. Instead, app data
+folders (where app databases live) are off-limits except for the specific cache folders that
+rules target, and the UI tells users to quit apps before cleaning their caches. Files a
+running app holds open on Windows simply fail to move and are reported.
+
+## D26 — The preview lists items, and files on request
+
+The preview lists every item (folder or file) with its exact path and size; any folder can
+be expanded to list its files (first 500 in the app, all of them with `--list-files` in the
+CLI). Listing every file of 50 `node_modules` folders up front would make the preview
+unusable without making it safer.
+
+## D27 — Changes between preview and clean
+
+Each item's kind, length and modification time are recorded when it is analysed and checked
+again just before cleaning. Anything that changed in between is skipped and reported.
+Cloud-only placeholders are refused: deleting one deletes the file in the cloud.
+
+## D28 — Duplicates
+
+Size first, then a BLAKE3 hash of the first and last 16 kB, then a full BLAKE3 hash, so
+most files are never opened. Files are read in chunks instead of memory-mapped: a file
+truncated while being read then fails cleanly instead of crashing. Hard links to the same
+file and cloud-only files are never reported. Files under 1 MB are skipped by default. The
+oldest copy is suggested to keep, and the app never lets every copy of a group be selected.
+
+## D29 — Old files
+
+"Last used" is the later of the access and modification times. Access times are often
+updated lazily (`relatime`) or not at all (`noatime`, some macOS volumes), which can only
+make a file look older than it is, never newer; so old files are never pre-selected.
+
+## D30 — First-run onboarding
+
+On first launch the app explains the three promises (offline, trash first with preview,
+protected folders) and, on macOS, the optional Full Disk Access step with a live status that
+re-checks when the window regains focus (that is, when the user comes back from System
+Settings). Spacerise never asks for administrator rights on any OS.
+
+## D31 — Releases are drafts; manifests are attached, not pushed
+
+A `v*` tag builds every package and attaches it, with rendered Homebrew/winget/Scoop
+manifests and checksums, to a **draft** release. A person reviews and publishes it, then
+copies the manifests to the tap, bucket and winget-pkgs. The workflow needs no tokens for
+other repositories, which keeps the release pipeline simple and safe.
+
+## D32 — Code signing is optional
+
+Signing needs a paid Apple Developer account and a Windows certificate. The workflow signs
+and notarizes on macOS when the `APPLE_*` secrets exist and otherwise builds unsigned apps;
+the README explains the first-launch warning. Because `homebrew/cask` does not take unsigned
+apps, the cask lives in a project tap. Scoop ships the CLI only (Scoop favours portable
+command-line tools); the app is available on Windows through winget.
+
+## D33 — Stable download names
+
+The packaging job also uploads copies under version-free names
+(`Spacerise_linux_amd64.AppImage`, ...), so the README's one-line installs can use
+`releases/latest/download/<name>`.
+
+## D34 — Letter case and the macOS data volume (review fixes)
+
+macOS and Windows file systems ignore letter case by default, so the guard compares paths
+case-insensitively there (`~/.SSH` is `~/.ssh`) and checks the item's fully resolved path,
+which carries the real letter case. On macOS a whole-disk scan names user files
+`/System/Volumes/Data/Users/...`; the guard checks them under their usual name `/Users/...`
+when both names point to the same file, so the protected list applies normally and is never
+bypassed through the alias.
+
+## D35 — The space map follows cleans
+
+After a clean, cleaned paths are taken out of the scan tree and their size is subtracted
+from every folder above them, so the space map stays truthful without a new scan.
+
+## D36 — Linux app data
+
+`~/.mozilla`, `~/.thunderbird`, `~/snap` and `~/.var/app` (Flatpak) hold browser and app
+profiles, so they count as app data: only rules may clean inside them.
+
+## D37 — Dates in English
+
+The interface is in English, so dates are formatted in English too ("Sep 11, 2025"), in the
+user's time zone, instead of mixing the system language into English text.
+
+## D38 — Memory: show and quit, never "purge"
+
+"RAM cleaners" either need administrator rights (`purge` on macOS, dropping caches on Linux)
+or only make the next minutes slower: systems use free RAM as a cache on purpose. What
+really frees memory is quitting apps, so the Memory view shows RAM and swap use and the apps
+using the most, grouped by app (macOS helpers count under their `.app`). Quitting is always
+graceful, like choosing Quit in the app's menu, so unsaved work is never lost: an Apple Event
+on macOS (`osascript`, the app name passed as an argument, never pasted into the script) and
+`taskkill` without `/F` on Windows. Linux has no portable graceful quit, so it only shows the
+data. System processes, other users' processes, background processes (macOS), Spacerise and
+the programs that started it are never offered. Each request is checked again against the
+live process list before anything is sent.
+
+## D39 — Protected folders chosen by the user
+
+Users can protect folders in Settings (or `spacerise protect add`). The guard refuses them,
+everything inside them and any folder that contains them, whatever proposes the deletion.
+They still appear in scans: protecting is about cleaning, not seeing. Settings live in
+`<config dir>/settings.json`, written atomically. A damaged settings file stops cleaning with
+an error instead of being ignored, because ignoring it could expose a folder the user asked
+to keep. Spacerise's own config and data folders are on the built-in protected list.
+
+## D40 — CI and releases on a private repository
+
+Private repositories pay for Actions minutes, and macOS minutes count ten times. CI therefore
+runs on pushes to `main` and on pull requests only (not on every branch push), and the release
+matrix uses only standard runners: the free arm64 Linux runner is for public repositories, so the
+Linux arm64 CLI is not built. A `v*` tag builds everything into a draft release; a final job
+publishes it only when every build succeeded, so a half-built release is never visible.

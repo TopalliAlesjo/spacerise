@@ -1,0 +1,425 @@
+<script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+  import Icon from "../components/Icon.svelte";
+  import * as api from "../lib/api";
+  import { formatBytes, formatCount, formatDuration, shortPath } from "../lib/format";
+  import { preview, ui } from "../lib/app.svelte";
+  import { cancelAnalysis, cleanState, runAnalysis, selectedItems } from "../lib/clean.svelte";
+
+  let { onReview }: { onReview?: (items: api.CleanItem[]) => void } = $props();
+
+  const open = new SvelteSet<string>();
+
+  // An analysis that has made no progress for a few seconds is usually waiting on a macOS prompt.
+  let now = $state(Date.now());
+  let lastChange = $state(Date.now());
+  $effect(() => {
+    void cleanState.progress;
+    lastChange = Date.now();
+  });
+  $effect(() => {
+    if (cleanState.status !== "running") return;
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  const waitingOnOs = $derived(ui.os === "macos" && cleanState.status === "running" && now - lastChange > 4000);
+
+  // After a real clean the analysis no longer matches the disk.
+  let seenCleans = preview.cleans;
+  $effect(() => {
+    if (preview.cleans !== seenCleans) {
+      seenCleans = preview.cleans;
+      cleanState.analysis = null;
+      cleanState.status = "idle";
+      cleanState.selected.clear();
+    }
+  });
+
+  const categories = $derived.by(() => {
+    const analysis = cleanState.analysis;
+    if (!analysis) return [];
+    const order = Object.keys(api.CATEGORY_LABELS) as api.Category[];
+    return order
+      .map((category) => {
+        const findings = analysis.findings
+          .filter((f) => f.rule.category === category)
+          .sort((a, b) => b.size - a.size);
+        return { category, findings, size: findings.reduce((s, f) => s + f.size, 0) };
+      })
+      .filter((c) => c.findings.length > 0);
+  });
+
+  const selection = $derived.by(() => {
+    void cleanState.selected.size;
+    const items = selectedItems();
+    return { count: items.length, size: items.reduce((s, i) => s + i.size, 0), items };
+  });
+
+  function findingState(finding: api.Finding): "all" | "some" | "none" {
+    const n = finding.items.filter((i) => cleanState.selected.has(i.id)).length;
+    return n === 0 ? "none" : n === finding.items.length ? "all" : "some";
+  }
+
+  function toggleFinding(finding: api.Finding) {
+    const select = findingState(finding) !== "all";
+    for (const item of finding.items) {
+      if (select) cleanState.selected.add(item.id);
+      else cleanState.selected.delete(item.id);
+    }
+  }
+
+  function toggleItem(item: api.CleanItem) {
+    if (cleanState.selected.has(item.id)) cleanState.selected.delete(item.id);
+    else cleanState.selected.add(item.id);
+  }
+
+  function toggleOpen(id: string) {
+    if (open.has(id)) open.delete(id);
+    else open.add(id);
+  }
+
+  function itemLabel(item: api.CleanItem): string {
+    return item.action.type === "delete" ? shortPath(item.label, ui.home) : item.label;
+  }
+</script>
+
+<section class="page">
+  <header>
+    <div>
+      <h1>Smart Clean</h1>
+      <p class="muted">Caches, build folders and other files that are safe to remove.</p>
+    </div>
+    {#if cleanState.status === "running"}
+      <button class="btn" onclick={cancelAnalysis}>Cancel</button>
+    {:else if cleanState.status !== "idle"}
+      <button class="btn" onclick={runAnalysis}>
+        <Icon name="sparkles" size={16} />
+        Analyze again
+      </button>
+    {/if}
+  </header>
+
+  {#if cleanState.status === "running"}
+    <div class="card running">
+      <div class="spinner" aria-hidden="true"></div>
+      <div>
+        <strong>{cleanState.progress?.step ?? "Starting"}…</strong>
+        {#if waitingOnOs}
+          <p class="hint">
+            macOS may be asking for permission to read a folder. Click <strong>Allow</strong>; otherwise that folder is
+            skipped.
+          </p>
+        {/if}
+        <p class="muted">
+          {#if cleanState.progress && cleanState.progress.folders > 0}
+            {formatCount(cleanState.progress.folders)} folders searched
+          {:else if cleanState.progress}
+            Step {Math.min(cleanState.progress.done + 1, cleanState.progress.total)} of {cleanState.progress.total}
+          {/if}
+        </p>
+      </div>
+    </div>
+  {:else if cleanState.status === "error"}
+    <div class="card running"><Icon name="alert" /> <span>{cleanState.error}</span></div>
+  {:else if cleanState.status === "idle"}
+    <div class="card empty">
+      <span class="empty-icon"><Icon name="sparkles" size={28} /></span>
+      <h2>Find what you can safely remove</h2>
+      <p class="muted">
+        Spacerise looks for caches, build folders and leftovers, and only reads sizes. Nothing is deleted until you
+        review the list and confirm.
+      </p>
+      <button class="btn primary big" onclick={runAnalysis}><Icon name="sparkles" size={16} /> Analyze</button>
+      <ul class="muted legend">
+        <li><span class="badge safe">Safe</span> recreated automatically · selected for you</li>
+        <li><span class="badge review">Review</span> usually fine, but check first</li>
+        <li><span class="badge caution">Caution</span> may lose data or is permanent · never selected for you</li>
+      </ul>
+    </div>
+  {/if}
+
+  {#if cleanState.analysis && cleanState.status !== "running"}
+    <p class="summary">
+      Found <strong>{formatBytes(cleanState.analysis.total)}</strong> in {formatDuration(cleanState.analysis.durationMs)}.
+    </p>
+    {#each categories as group (group.category)}
+      <section class="card group">
+        <h2>
+          <span>{api.CATEGORY_LABELS[group.category]}</span>
+          <span class="muted">{formatBytes(group.size)}</span>
+        </h2>
+        {#each group.findings as finding (finding.rule.id)}
+          {@const state = findingState(finding)}
+          <div class="finding">
+            <div class="finding-row">
+              <input
+                type="checkbox"
+                checked={state === "all"}
+                indeterminate={state === "some"}
+                disabled={finding.items.length === 0}
+                onchange={() => toggleFinding(finding)}
+                aria-label="Select all of {finding.rule.name}"
+              />
+              <button class="finding-main" onclick={() => toggleOpen(finding.rule.id)} aria-expanded={open.has(finding.rule.id)}>
+                <span class="title">
+                  {finding.rule.name}
+                  <span class="badge {finding.rule.risk}">{finding.rule.risk}</span>
+                </span>
+                <span class="desc muted">{finding.rule.description}</span>
+              </button>
+              <span class="size">{formatBytes(finding.size)}</span>
+            </div>
+            {#if finding.error}
+              <p class="error"><Icon name="alert" size={14} /> {finding.error}</p>
+            {/if}
+            {#if open.has(finding.rule.id)}
+              {#if finding.rule.note}<p class="note"><Icon name="alert" size={14} /> {finding.rule.note}</p>{/if}
+              {#if finding.skippedRecent > 0}
+                <p class="muted small">{finding.skippedRecent} recently used items are not offered.</p>
+              {/if}
+              <ul class="items">
+                {#each finding.items as item (item.id)}
+                  <li>
+                    <label>
+                      <input type="checkbox" checked={cleanState.selected.has(item.id)} onchange={() => toggleItem(item)} />
+                      <span class="path mono" title={item.label}>{itemLabel(item)}</span>
+                      {#if item.risk !== finding.rule.risk}<span class="badge {item.risk}">{item.risk}</span>{/if}
+                      {#if item.permanent}<span class="badge caution">permanent</span>{/if}
+                      <span class="item-size">{formatBytes(item.size)}</span>
+                    </label>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {/each}
+      </section>
+    {/each}
+  {/if}
+
+  {#if cleanState.analysis && cleanState.status === "done"}
+    <div class="bar card">
+      <span><strong>{formatCount(selection.count)}</strong> items selected · <strong>{formatBytes(selection.size)}</strong></span>
+      {#if onReview}
+        <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
+          Review & clean…
+        </button>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .page {
+    padding: 28px 32px 90px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 980px;
+  }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  header p {
+    margin: 4px 0 0;
+  }
+
+  .running,
+  .empty {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 16px 18px;
+  }
+
+  .running p {
+    margin: 2px 0 0;
+  }
+
+  .empty {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 36px 24px;
+    text-align: center;
+  }
+
+  .empty p {
+    margin: 0;
+    max-width: 520px;
+  }
+
+  .empty-icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .btn.big {
+    padding: 10px 22px;
+    font-size: 15px;
+  }
+
+  .legend {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .hint {
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--review-soft);
+    font-size: 13px;
+  }
+
+  .spinner {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 3px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .summary {
+    margin: 0;
+  }
+
+  .group {
+    padding: 6px 0;
+  }
+
+  .group h2 {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 16px 6px;
+    font-size: 14px;
+  }
+
+  .finding {
+    border-top: 1px solid var(--border);
+    padding: 8px 16px;
+  }
+
+  .finding-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .finding-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border: 0;
+    background: none;
+    text-align: left;
+    padding: 4px 0;
+  }
+
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .desc {
+    font-size: 12.5px;
+  }
+
+  .size {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .error,
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 4px 28px;
+    font-size: 12.5px;
+  }
+
+  .error {
+    color: var(--review);
+  }
+
+  .note {
+    color: var(--text-muted);
+  }
+
+  .small {
+    margin: 4px 0 4px 28px;
+    font-size: 12px;
+  }
+
+  .items {
+    list-style: none;
+    margin: 6px 0 4px 28px;
+    padding: 0;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+
+  .items label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+  }
+
+  .items label:hover {
+    background: var(--surface-2);
+  }
+
+  .path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .item-size {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .bar {
+    position: sticky;
+    bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 16px;
+  }
+</style>

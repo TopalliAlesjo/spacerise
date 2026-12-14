@@ -1,0 +1,274 @@
+//! `spacerise scan`: what takes up space in a folder.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Args;
+use serde::Serialize;
+use spacerise_core::scan::{
+    CancelToken, IssueKind, NodeId, NodeView, ScanIssue, ScanOptions, ScanStats, ScanTree, scan,
+};
+
+use spacerise_core::finders::types::{TypeTotal, type_summary};
+
+use crate::output::{StatusLine, bar, count, format_bytes, middle_ellipsis, percent, short_path};
+
+#[derive(Debug, Args)]
+pub struct ScanArgs {
+    /// Folder to scan (default: current folder).
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+
+    /// How many levels of folders to show.
+    #[arg(short, long, default_value_t = 1)]
+    pub depth: usize,
+
+    /// How many entries to show per folder.
+    #[arg(short = 'n', long, default_value_t = 20)]
+    pub top: usize,
+
+    /// Also enter other file systems mounted inside the folder.
+    #[arg(long)]
+    pub cross_fs: bool,
+
+    /// Follow symbolic links (off by default).
+    #[arg(long)]
+    pub follow_symlinks: bool,
+
+    /// Also show what kinds of files fill the folder (videos, images, archives, ...).
+    #[arg(long)]
+    pub types: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonNode {
+    #[serde(flatten)]
+    view: NodeView,
+    path: PathBuf,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    children: Vec<JsonNode>,
+    /// Entries not listed because of `--top`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted: Option<Omitted>,
+}
+
+#[derive(Serialize)]
+struct Omitted {
+    entries: usize,
+    size: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonReport<'a> {
+    root: PathBuf,
+    stats: ScanStats,
+    tree: JsonNode,
+    issues: &'a [ScanIssue],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    types: Option<Vec<TypeTotal>>,
+}
+
+pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
+    let root = std::path::absolute(&args.path)
+        .with_context(|| format!("invalid path {}", args.path.display()))?;
+    let mut options = ScanOptions::new(&root);
+    options.cross_filesystems = args.cross_fs;
+    options.follow_symlinks = args.follow_symlinks;
+
+    let status = StatusLine::new(!json);
+    let cancel = CancelToken::new();
+    let tree = scan(&options, &cancel, |p| {
+        let folder = p
+            .current
+            .as_deref()
+            .map(|c| middle_ellipsis(&short_path(&c.display().to_string()), 40))
+            .unwrap_or_default();
+        status.update(&format!(
+            "Scanning… {} files · {} · {}s  {folder}",
+            count(p.files),
+            format_bytes(p.bytes),
+            p.elapsed_ms / 1000
+        ));
+    });
+    status.clear();
+    let tree = tree.with_context(|| format!("could not scan {}", root.display()))?;
+
+    if json {
+        let report = JsonReport {
+            root: tree.root_path().to_path_buf(),
+            stats: tree.stats(),
+            tree: json_node(&tree, NodeId::ROOT, args.depth, args.top),
+            issues: &tree.issues()[..tree.issues().len().min(100)],
+            types: args.types.then(|| type_summary(&tree, NodeId::ROOT)),
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print_human(&tree, args);
+    }
+    Ok(())
+}
+
+fn json_node(tree: &ScanTree, id: NodeId, depth: usize, top: usize) -> JsonNode {
+    let view = tree.view(id).unwrap_or_else(|| unreachable_view(id));
+    let mut children = Vec::new();
+    let mut omitted = None;
+    if depth > 0 {
+        let ids = tree.children_by_size(id);
+        if ids.len() > top {
+            let size = ids[top..]
+                .iter()
+                .filter_map(|c| tree.get(*c))
+                .map(|n| n.size())
+                .sum();
+            omitted = Some(Omitted {
+                entries: ids.len() - top,
+                size,
+            });
+        }
+        children = ids
+            .into_iter()
+            .take(top)
+            .map(|c| json_node(tree, c, depth - 1, top))
+            .collect();
+    }
+    JsonNode {
+        view,
+        path: tree.path(id),
+        children,
+        omitted,
+    }
+}
+
+/// Ids always come from the tree itself, so a missing node is a logic error; render a
+/// placeholder instead of panicking in production code.
+fn unreachable_view(id: NodeId) -> NodeView {
+    NodeView {
+        id,
+        name: "?".into(),
+        kind: spacerise_core::scan::NodeKind::Other,
+        size: 0,
+        apparent_size: 0,
+        files: 0,
+        mtime: None,
+        newest_mtime: None,
+        cloud_only: false,
+        hardlink: false,
+        incomplete: false,
+        mount_point: false,
+        has_children: false,
+    }
+}
+
+fn print_human(tree: &ScanTree, args: &ScanArgs) {
+    let Some(root) = tree.root() else { return };
+    let stats = tree.stats();
+    println!(
+        "{}  {}  ({} files, {} folders, {:.1}s)",
+        tree.root_path().display(),
+        format_bytes(root.size()),
+        count(stats.files),
+        count(stats.dirs),
+        stats.duration_ms as f64 / 1000.0
+    );
+    println!();
+    print_children(tree, NodeId::ROOT, root.size(), args.depth, args.top, 1);
+
+    if args.types {
+        println!();
+        println!("By type:");
+        for t in type_summary(tree, NodeId::ROOT) {
+            println!(
+                "  {:>9}  {}  {}  {:<12} ({} files)",
+                format_bytes(t.size),
+                percent(t.size, root.size()),
+                bar(t.size, root.size()),
+                t.file_type.label(),
+                count(t.files)
+            );
+        }
+    }
+
+    if stats.cloud_only > 0 {
+        println!();
+        println!(
+            "{} cloud-only items were not downloaded and take no space on this disk.",
+            count(stats.cloud_only)
+        );
+    }
+    if stats.errors > 0 {
+        let denied = tree
+            .issues()
+            .iter()
+            .filter(|i| i.kind == IssueKind::PermissionDenied)
+            .count();
+        println!();
+        println!(
+            "{} entries could not be read ({} permission denied). Their size is not included.",
+            count(stats.errors),
+            count(denied as u64)
+        );
+        if denied > 0 && cfg!(target_os = "macos") {
+            println!(
+                "Tip: give your terminal Full Disk Access in System Settings › Privacy & Security."
+            );
+        }
+    }
+}
+
+fn print_children(tree: &ScanTree, id: NodeId, total: u64, depth: usize, top: usize, level: usize) {
+    if depth == 0 {
+        return;
+    }
+    let ids = tree.children_by_size(id);
+    let indent = "  ".repeat(level);
+    for child in ids.iter().take(top) {
+        let Some(node) = tree.get(*child) else {
+            continue;
+        };
+        let mut name = tree.name(*child).to_string_lossy().into_owned();
+        if node.is_dir() {
+            name.push(std::path::MAIN_SEPARATOR);
+        }
+        let mut notes = Vec::new();
+        if node.is_cloud_only() {
+            notes.push("cloud only");
+        }
+        if node.is_mount_point() {
+            notes.push("other disk, not scanned");
+        }
+        if node.is_incomplete() {
+            notes.push("partly unreadable");
+        }
+        if node.is_hardlink_duplicate() {
+            notes.push("hard link, counted once");
+        }
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", notes.join(", "))
+        };
+        println!(
+            "{indent}{:>9}  {}  {}  {name}{notes}",
+            format_bytes(node.size()),
+            percent(node.size(), total),
+            bar(node.size(), total),
+        );
+        if node.is_dir() {
+            print_children(tree, *child, total, depth - 1, top, level + 1);
+        }
+    }
+    if ids.len() > top {
+        let rest: u64 = ids[top..]
+            .iter()
+            .filter_map(|c| tree.get(*c))
+            .map(|n| n.size())
+            .sum();
+        println!(
+            "{indent}{:>9}  … and {} more entries",
+            format_bytes(rest),
+            count((ids.len() - top) as u64)
+        );
+    }
+}

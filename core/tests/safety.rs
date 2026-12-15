@@ -574,3 +574,95 @@ fn folders_protected_by_the_user_are_refused_with_their_parents() {
         Ok(())
     );
 }
+
+mod force {
+    use super::*;
+
+    #[test]
+    fn soft_protections_can_be_forced() {
+        let w = World::new();
+        // App data picked by hand (soft).
+        let cache = w.home.join("Library/Caches/com.example/blob");
+        write(&cache, 10);
+        assert_eq!(w.approve(&cache, Origin::User), Err(Refusal::AppData));
+        let forced = w
+            .guard
+            .approve_with(&cache, None, Origin::User, true)
+            .unwrap();
+        assert!(forced.forced());
+        // A tracked file in a git repository (soft).
+        let repo = w.home.join("Desktop/work");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(&repo.join("notes.txt"), 10);
+        assert!(w.approve(&repo.join("notes.txt"), Origin::User).is_err());
+        assert!(
+            w.guard
+                .approve_with(&repo.join("notes.txt"), None, Origin::User, true)
+                .is_ok()
+        );
+        // A file that changed since the review (soft).
+        let file = w.home.join("Desktop/draft.txt");
+        write(&file, 10);
+        let before = fingerprint(&file).unwrap();
+        write(&file, 99);
+        assert!(
+            w.guard
+                .approve_with(&file, Some(&before), Origin::User, true)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn hard_protections_can_never_be_forced() {
+        let w = World::new();
+        let secret = w.home.join(".ssh/id_rsa");
+        write(&secret, 10);
+        let system = w.root.join("sys/kernel");
+        write(&system, 10);
+        let other = w.root.join("home/other/file");
+        write(&other, 10);
+        let mine = w.home.join("Desktop/projects/important/thesis.pdf");
+        write(&mine, 10);
+        for (path, origin) in [
+            (secret, Origin::User),
+            (system, Origin::User),
+            (other, Origin::User),
+            (mine, Origin::User),
+            (w.home.clone(), Origin::User),
+            (w.home.join("Desktop"), Origin::User),
+            (w.home.join(".git-does-not-exist"), Origin::User),
+        ] {
+            let result = w.guard.approve_with(&path, None, origin, true);
+            assert!(result.is_err(), "{} was forced", path.display());
+            assert!(!result.unwrap_err().overridable());
+        }
+    }
+
+    #[test]
+    fn a_forced_plan_cleans_soft_items_and_keeps_hard_ones() {
+        let w = World::new();
+        let repo = w.home.join("Desktop/work");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let tracked = repo.join("big.bin");
+        write(&tracked, 1_000);
+        let secret = w.home.join(".ssh/id_rsa");
+        write(&secret, 10);
+        let mut plan =
+            CleanPlan::build(vec![item(&tracked), item(&secret)], Origin::User, &w.guard);
+        assert_eq!(plan.entries().len(), 0);
+        assert_eq!(plan.refused().len(), 2);
+        assert!(plan.refused().iter().any(|r| r.overridable));
+        assert!(plan.refused().iter().any(|r| !r.overridable));
+
+        assert_eq!(plan.force(&w.guard), 1);
+        assert_eq!(plan.entries().len(), 1);
+        assert!(plan.entries()[0].is_forced());
+        assert!(plan.summary().entries[0].forced);
+        assert_eq!(plan.refused().len(), 1);
+
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.cleaned, 1, "{:?}", report.results);
+        assert!(!tracked.exists());
+        assert!(secret.exists());
+    }
+}

@@ -181,6 +181,29 @@ pub async fn preview_paths(state: State<'_, AppState>, paths: Vec<PathBuf>) -> C
     Ok(store_plan(&state, plan))
 }
 
+/// "Force": adds the items skipped by soft protections to the previewed plan. Hard
+/// protections still apply. The UI asks for confirmation first (unless the user chose
+/// "don't ask again" and the items go to the trash).
+#[tauri::command]
+pub async fn force_plan(state: State<'_, AppState>, plan_id: u64) -> CmdResult<PlanView> {
+    let mut plan = {
+        let stored = lock(&state.plan);
+        match stored.as_ref() {
+            Some(s) if s.id == plan_id => s.plan.clone(),
+            _ => return Err("This preview is out of date. Review again.".into()),
+        }
+    };
+    let plan = tauri::async_runtime::spawn_blocking(move || {
+        let guard = SafetyGuard::for_current_user()?;
+        plan.force(&guard);
+        Ok::<_, Error>(plan)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    Ok(store_plan(&state, plan))
+}
+
 /// Every file one plan entry would remove (capped), for the detailed preview.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

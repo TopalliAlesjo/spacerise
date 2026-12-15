@@ -1,0 +1,147 @@
+//! macOS: LaunchAgents in `~/Library/LaunchAgents` and `/Library/LaunchAgents`.
+//! Apple's own agents (`com.apple.*`) are never listed as changeable.
+
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::{
+    StartupItem, StartupKind, display_name, parse_launchctl_disabled, parse_launchctl_list,
+};
+use crate::process::run;
+use crate::{Error, Result};
+
+const LAUNCHCTL: &str = "/bin/launchctl";
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// `gui/<uid>`: the per-user launchd domain.
+fn domain() -> Result<String> {
+    let home = crate::paths::home_dir().ok_or(Error::NoHome)?;
+    let uid = std::fs::metadata(&home)
+        .map_err(|e| Error::io(&home, e))?
+        .uid();
+    Ok(format!("gui/{uid}"))
+}
+
+fn launchctl(args: &[&str]) -> Result<String> {
+    let out = run(Path::new(LAUNCHCTL), args, TIMEOUT)?;
+    if out.success {
+        Ok(out.stdout)
+    } else {
+        Err(Error::Tool {
+            tool: "launchctl".into(),
+            message: out.stderr.trim().to_string(),
+        })
+    }
+}
+
+struct Agent {
+    label: String,
+    program: String,
+    disabled_in_plist: bool,
+    path: PathBuf,
+}
+
+fn read_agent(path: &Path) -> Option<Agent> {
+    let value = plist::Value::from_file(path).ok()?;
+    let dict = value.as_dictionary()?;
+    let label = dict.get("Label")?.as_string()?.to_string();
+    let program = dict
+        .get("Program")
+        .and_then(plist::Value::as_string)
+        .map(str::to_string)
+        .or_else(|| {
+            dict.get("ProgramArguments")
+                .and_then(plist::Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(plist::Value::as_string)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let disabled_in_plist = dict
+        .get("Disabled")
+        .and_then(plist::Value::as_boolean)
+        .unwrap_or(false);
+    Some(Agent {
+        label,
+        program,
+        disabled_in_plist,
+        path: path.to_path_buf(),
+    })
+}
+
+pub(super) fn list() -> Vec<StartupItem> {
+    let Ok(domain) = domain() else {
+        return Vec::new();
+    };
+    let disabled = launchctl(&["print-disabled", &domain])
+        .map(|o| parse_launchctl_disabled(&o))
+        .unwrap_or_default();
+    let running = launchctl(&["list"])
+        .map(|o| parse_launchctl_list(&o))
+        .unwrap_or_default();
+
+    let mut dirs = Vec::new();
+    if let Some(home) = crate::paths::home_dir() {
+        dirs.push(home.join("Library/LaunchAgents"));
+    }
+    dirs.push(PathBuf::from("/Library/LaunchAgents"));
+
+    let mut items: Vec<StartupItem> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "plist") {
+                continue;
+            }
+            let Some(agent) = read_agent(&path) else {
+                continue;
+            };
+            if items.iter().any(|i| i.key() == agent.label) {
+                continue;
+            }
+            let enabled = disabled
+                .get(&agent.label)
+                .map_or(!agent.disabled_in_plist, |d| !d);
+            let name = display_name(&agent.program, &agent.label);
+            let mut item = StartupItem::new(
+                format!("launch-agent:{}", agent.label),
+                name,
+                StartupKind::LaunchAgent,
+                agent.program.clone(),
+                enabled,
+            );
+            item.source = Some(agent.path);
+            if let Some(pid) = running.get(&agent.label) {
+                item.running = true;
+                item.pids = vec![*pid];
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
+pub(super) fn set_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
+    let domain = domain()?;
+    let target = format!("{domain}/{}", item.key());
+    if enabled {
+        launchctl(&["enable", &target])?;
+        // Load it again right away; harmless if it is already loaded.
+        if let Some(plist) = &item.source {
+            let _ = launchctl(&["bootstrap", &domain, &plist.to_string_lossy()]);
+        }
+    } else {
+        launchctl(&["disable", &target])?;
+    }
+    Ok(())
+}
+
+/// Stops (unloads) the agent until the next sign-in, or for good if it is also disabled.
+pub(super) fn stop(item: &StartupItem) -> Result<()> {
+    let target = format!("{}/{}", domain()?, item.key());
+    launchctl(&["bootout", &target]).map(|_| ())
+}

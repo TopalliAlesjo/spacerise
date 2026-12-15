@@ -8,6 +8,15 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- Startup & background: programs that start by themselves (LaunchAgents, Windows startup
+  entries and background apps such as Xbox Game Bar and Calculator, Linux autostart and user
+  services), with suggestions, a reversible on/off switch, "Stop now" and `spacerise startup`.
+- Background processes can be stopped from the Memory view.
+- Force clean: a red button in the review (and `--force`) cleans items skipped by soft
+  protections after one confirmation, with an optional "don't ask again" for the Trash.
+
+### Added
+
 - Memory view and `spacerise memory`: RAM and swap use, the apps using the most memory, and
   graceful quitting of apps (macOS and Windows). No force-quit, no "RAM purge".
 - 36 new cleaning rules: SvelteKit, Nuxt, Turborepo, Parcel, Angular, Bower, Gradle and

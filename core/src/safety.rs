@@ -76,6 +76,23 @@ pub enum Refusal {
     },
 }
 
+impl Refusal {
+    /// Whether the user can override this refusal with "Force". Soft protections guard
+    /// against likely mistakes (work in a git repository, app data, a file that changed, a
+    /// cloud-only file). Hard ones (system folders, other users, key folders, credentials,
+    /// folders the user protected, other disks) can never be overridden.
+    pub fn overridable(&self) -> bool {
+        matches!(
+            self,
+            Refusal::Git { .. }
+                | Refusal::AppData
+                | Refusal::OutsideHome
+                | Refusal::CloudOnly
+                | Refusal::Changed
+        )
+    }
+}
+
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -103,6 +120,7 @@ pub struct Approved {
     path: PathBuf,
     fingerprint: Fingerprint,
     origin: Origin,
+    forced: bool,
 }
 
 impl Approved {
@@ -117,6 +135,10 @@ impl Approved {
     /// Who proposed it.
     pub fn origin(&self) -> Origin {
         self.origin
+    }
+    /// Whether soft protections were overridden ("Force").
+    pub fn forced(&self) -> bool {
+        self.forced
     }
 }
 
@@ -440,6 +462,23 @@ impl SafetyGuard {
         expected: Option<&Fingerprint>,
         origin: Origin,
     ) -> Result<Approved, Refusal> {
+        self.approve_with(path, expected, origin, false)
+    }
+
+    /// Like [`SafetyGuard::approve`], but with `force` the soft protections are skipped
+    /// (see [`Refusal::overridable`]). Hard protections always apply.
+    pub fn approve_with(
+        &self,
+        path: &Path,
+        expected: Option<&Fingerprint>,
+        origin: Origin,
+        force: bool,
+    ) -> Result<Approved, Refusal> {
+        // A soft refusal is ignored when forcing; a hard one always stops here.
+        let soft = |result: Result<(), Refusal>| match result {
+            Err(refusal) if force && refusal.overridable() => Ok(()),
+            other => other,
+        };
         if !path.is_absolute()
             || path
                 .components()
@@ -454,36 +493,35 @@ impl SafetyGuard {
 
         // The path as given is compared with the list as configured, and the resolved
         // path with the resolved list (`/var` vs `/private/var` on macOS, for example).
-        self.check_lists(&given, &self.config, origin)?;
-        self.check_lists(&real, &self.canon, origin)?;
+        self.check_lists(&given, &self.config)?;
+        self.check_lists(&real, &self.canon)?;
+        soft(self.check_scope(&given, &self.config, origin))?;
+        soft(self.check_scope(&real, &self.canon, origin))?;
         self.check_owner(&md)?;
-        if crate::scan::platform::is_cloud_only(&md) {
-            return Err(Refusal::CloudOnly);
-        }
         if md.is_dir() && self.is_mount_point(&real, &md) {
             return Err(Refusal::MountPoint);
         }
-        self.check_git(&real, md.is_dir(), origin)?;
+        if crate::scan::platform::is_cloud_only(&md) {
+            soft(Err(Refusal::CloudOnly))?;
+        }
+        soft(self.check_git(&real, md.is_dir(), origin))?;
 
         let now = fingerprint(path).map_err(|_| Refusal::Missing)?;
         if let Some(expected) = expected
             && !same_fingerprint(expected, &now)
         {
-            return Err(Refusal::Changed);
+            soft(Err(Refusal::Changed))?;
         }
         Ok(Approved {
             path: path.to_path_buf(),
             fingerprint: now,
             origin,
+            forced: force,
         })
     }
 
-    fn check_lists(
-        &self,
-        path: &Path,
-        config: &GuardConfig,
-        origin: Origin,
-    ) -> Result<(), Refusal> {
+    /// Hard protections: never overridden.
+    fn check_lists(&self, path: &Path, config: &GuardConfig) -> Result<(), Refusal> {
         {
             for key in &config.key_folders {
                 if same_path(path, key) {
@@ -526,16 +564,6 @@ impl SafetyGuard {
             {
                 return Err(Refusal::OtherUser);
             }
-            // On Windows the temp folder lives inside AppData; temp files are not app data.
-            if origin == Origin::User
-                && !in_rule_root
-                && config.app_data.iter().any(|a| within(path, a))
-            {
-                return Err(Refusal::AppData);
-            }
-            if origin == Origin::Rule && !within(path, &config.home) && !in_rule_root {
-                return Err(Refusal::OutsideHome);
-            }
         }
         for component in path.components() {
             if let Component::Normal(name) = component {
@@ -551,6 +579,28 @@ impl SafetyGuard {
                     });
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Soft protections on where an item lives: app data is only cleaned by rules, and rules
+    /// only clean inside the home and temporary folders.
+    fn check_scope(
+        &self,
+        path: &Path,
+        config: &GuardConfig,
+        origin: Origin,
+    ) -> Result<(), Refusal> {
+        let in_rule_root = config.rule_roots.iter().any(|r| within(path, r));
+        // On Windows the temp folder lives inside AppData; temp files are not app data.
+        if origin == Origin::User
+            && !in_rule_root
+            && config.app_data.iter().any(|a| within(path, a))
+        {
+            return Err(Refusal::AppData);
+        }
+        if origin == Origin::Rule && !within(path, &config.home) && !in_rule_root {
+            return Err(Refusal::OutsideHome);
         }
         Ok(())
     }

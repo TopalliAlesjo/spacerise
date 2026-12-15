@@ -27,6 +27,7 @@ pub fn run() {
             clean::analyze_clean,
             clean::preview_clean,
             clean::preview_paths,
+            clean::force_plan,
             clean::plan_files,
             clean::execute_clean,
             clean::clean_history,
@@ -36,9 +37,14 @@ pub fn run() {
             finders::file_types,
             memory::memory_status,
             memory::quit_application,
+            memory::stop_application,
+            memory::startup_items,
+            memory::set_startup_enabled,
+            memory::stop_startup_item,
             settings::get_settings,
             settings::protect_folder,
             settings::unprotect_folder,
+            settings::set_force_without_asking,
         ])
         .run(tauri::generate_context!());
 

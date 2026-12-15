@@ -26,6 +26,14 @@
     }
   }
 
+  async function setAsk(ask: boolean) {
+    try {
+      settings = await api.setForceWithoutAsking(!ask);
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+
   async function remove(path: string) {
     try {
       settings = await api.unprotectFolder(path);
@@ -71,6 +79,19 @@
       <p class="empty muted">No protected folders yet. Add the ones you care about most, for example a photo archive.</p>
     {/if}
   </section>
+
+  {#if settings}
+    <section class="card block">
+      <h2>Force clean</h2>
+      <label class="toggle">
+        <input type="checkbox" checked={!settings.forceWithoutAsking} onchange={(e) => setAsk(e.currentTarget.checked)} />
+        <span>
+          Ask before forcing skipped items
+          <span class="muted">— when off, Force cleans right away if items go to the Trash. Permanent deletion always asks.</span>
+        </span>
+      </label>
+    </section>
+  {/if}
 
   <section class="card block">
     <h2>Privacy</h2>
@@ -187,5 +208,16 @@
 
   .error {
     color: var(--danger);
+  }
+
+  .toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .toggle input {
+    margin-top: 2px;
   }
 </style>

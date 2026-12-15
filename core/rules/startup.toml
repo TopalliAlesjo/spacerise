@@ -1,0 +1,168 @@
+# Programs that start by themselves and that most people do not need running all the time.
+#
+# Matched against the startup item's id, label, name or executable (case-insensitive,
+# `*` and `?` wildcards). `risk = "safe"`: not needed by most people. `risk = "review"`:
+# useful to some, so it is suggested but explained. Spacerise only ever turns off the
+# automatic start; it never uninstalls anything, and everything can be turned back on.
+
+# ── Windows ────────────────────────────────────────────────────────────────────
+
+[[app]]
+os = "windows"
+name = "Xbox Game Bar"
+match = ["Microsoft.XboxGamingOverlay*", "GameBar*", "XboxGameBar*"]
+risk = "safe"
+reason = "Game overlay for recording and chat. Not needed unless you record or stream games."
+
+[[app]]
+os = "windows"
+name = "Xbox app"
+match = ["Microsoft.GamingApp*", "Microsoft.XboxApp*", "Microsoft.Xbox.TCUI*", "Microsoft.XboxIdentityProvider*"]
+risk = "safe"
+reason = "Only needed while you use the Xbox app or PC Game Pass."
+
+[[app]]
+os = "windows"
+name = "Calculator"
+match = ["Microsoft.WindowsCalculator*", "CalculatorApp*"]
+risk = "safe"
+reason = "Works the same when you open it; it does not need to run in the background."
+
+[[app]]
+os = "windows"
+name = "Phone Link"
+match = ["Microsoft.YourPhone*", "PhoneExperienceHost*"]
+risk = "safe"
+reason = "Connects an Android phone or iPhone. Not needed if you do not use it."
+
+[[app]]
+os = "windows"
+name = "Tips and Get Help"
+match = ["Microsoft.Getstarted*", "Microsoft.GetHelp*"]
+risk = "safe"
+reason = "Windows tips and the help app. They open fine when you need them."
+
+[[app]]
+os = "windows"
+name = "Cortana"
+match = ["Microsoft.549981C3F5F10*", "Cortana*"]
+risk = "safe"
+reason = "Retired voice assistant. Safe to keep from running."
+
+[[app]]
+os = "windows"
+name = "Microsoft Teams (personal)"
+match = ["MicrosoftTeams*", "com.squirrel.Teams.Teams", "MSTeams*"]
+risk = "review"
+reason = "Starts Teams when you sign in. Turn off if you open it only for meetings."
+
+[[app]]
+os = "windows"
+name = "Skype"
+match = ["Microsoft.SkypeApp*", "Skype*"]
+risk = "safe"
+reason = "Skype is retired. Safe to keep from starting."
+
+[[app]]
+os = "windows"
+name = "Microsoft Edge startup boost"
+match = ["MicrosoftEdgeAutoLaunch_*"]
+risk = "safe"
+reason = "Pre-loads Edge at sign-in. Edge still opens normally without it."
+
+[[app]]
+os = "windows"
+name = "OneDrive"
+match = ["OneDrive*"]
+risk = "review"
+reason = "Keeps your files in sync. Turn off only if you do not use OneDrive."
+
+# ── macOS ──────────────────────────────────────────────────────────────────────
+
+[[app]]
+os = "macos"
+name = "Adobe background services"
+match = ["com.adobe.*"]
+risk = "review"
+reason = "Adobe updaters and Creative Cloud helpers. They start again when you open an Adobe app."
+
+[[app]]
+os = "macos"
+name = "Google updater"
+match = ["com.google.keystone*", "com.google.GoogleUpdater*"]
+risk = "review"
+reason = "Keeps Chrome and other Google apps updated, including security fixes. Chrome also updates itself while open."
+
+[[app]]
+os = "macos"
+name = "Microsoft AutoUpdate"
+match = ["com.microsoft.update.agent", "com.microsoft.autoupdate*"]
+risk = "review"
+reason = "Checks for Office updates in the background. Office apps can still check while open."
+
+[[app]]
+os = "macos"
+name = "Zoom helper"
+match = ["us.zoom.*"]
+risk = "review"
+reason = "Background helper for Zoom. Zoom still works when you open it."
+
+# ── Linux ──────────────────────────────────────────────────────────────────────
+
+[[app]]
+os = "linux"
+name = "Tracker file indexer"
+match = ["tracker-miner*", "tracker-extract*", "localsearch*"]
+risk = "review"
+reason = "Indexes your files for desktop search. Search gets slower without it."
+
+[[app]]
+os = "linux"
+name = "Software updates notifier"
+match = ["org.gnome.Software*", "gnome-software*", "update-notifier*"]
+risk = "review"
+reason = "Checks for updates in the background. You can still update by hand."
+
+[[app]]
+os = "linux"
+name = "Evolution reminders"
+match = ["org.gnome.Evolution-alarm-notify*", "evolution-alarm-notify*"]
+risk = "review"
+reason = "Calendar reminders for Evolution. Not needed if you do not use Evolution's calendar."
+
+# ── Every system ───────────────────────────────────────────────────────────────
+
+[[app]]
+os = "all"
+name = "Spotify"
+match = ["Spotify*", "com.spotify.*"]
+risk = "safe"
+reason = "Opens Spotify at sign-in. It starts normally when you open it."
+
+[[app]]
+os = "all"
+name = "Discord"
+match = ["Discord*", "com.hnc.Discord*"]
+risk = "safe"
+reason = "Opens Discord at sign-in. It starts normally when you open it."
+
+[[app]]
+os = "all"
+name = "Steam"
+match = ["Steam*", "com.valvesoftware.*"]
+risk = "safe"
+reason = "Opens Steam at sign-in, mainly to update games in the background."
+
+[[app]]
+os = "all"
+name = "Epic Games Launcher"
+match = ["EpicGamesLauncher*", "com.epicgames.*"]
+risk = "safe"
+reason = "Opens the Epic launcher at sign-in. It starts normally when you open it."
+
+[[app]]
+os = "all"
+name = "Dropbox"
+match = ["Dropbox*", "com.dropbox.*"]
+risk = "review"
+reason = "Keeps your files in sync. Turn off only if you do not use Dropbox."

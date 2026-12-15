@@ -18,6 +18,7 @@ pub mod safety;
 pub mod scan;
 pub mod settings;
 pub mod size;
+pub mod startup;
 
 pub use error::{Error, Result};
 

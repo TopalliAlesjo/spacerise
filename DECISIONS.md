@@ -292,3 +292,24 @@ runs on pushes to `main` and on pull requests only (not on every branch push), a
 matrix uses only standard runners: the free arm64 Linux runner is for public repositories, so the
 Linux arm64 CLI is not built. A `v*` tag builds everything into a draft release; a final job
 publishes it only when every build succeeded, so a half-built release is never visible.
+
+## D41 — Force clean: soft and hard protections
+
+Some refusals guard against likely mistakes and can be overridden with "Force": files in a git
+work tree, app data picked by hand, rule items outside the home folder, files that changed after
+the review, and cloud-only files. The others never can: system folders, other users' files, key
+folders (the home folder, Desktop, ...), credentials and keychains, personal libraries, folders the
+user protected, and other disks. Forced items are checked again, with the same split, right before
+they are cleaned. "Don't ask again" only skips the confirmation when items go to the Trash;
+permanent deletion always asks (a click, no typing).
+
+## D42 — Startup and background programs
+
+"Stop for good" means turning off the automatic start, never uninstalling. It uses each system's
+own reversible switch and needs no administrator rights: `launchctl disable` for LaunchAgents on
+macOS, Task Manager's `StartupApproved` values and Store apps' background permission on Windows,
+`Hidden=true` autostart overrides and `systemctl --user disable` on Linux. Items installed for all
+users on Windows (HKLM) need administrator rights, so the app points to Task Manager instead.
+Suggestions come from a curated list (`core/rules/startup.toml`) with the same Safe / Review levels
+as cleaning rules; desktop and system components are listed but locked. "Stop now" sends SIGTERM on
+macOS and Linux; on Windows it asks the program to close and forces only windowless processes.

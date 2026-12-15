@@ -40,6 +40,12 @@ pub struct SafetyArgs {
     /// List every file that would be removed.
     #[arg(long)]
     pub list_files: bool,
+
+    /// Also clean items skipped by soft protections (git work, app data, changed or
+    /// cloud-only files). System folders, other users, key folders, credentials and
+    /// protected folders are never cleaned.
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]
@@ -119,7 +125,10 @@ pub fn run_remove(args: &RemoveArgs, json: bool) -> Result<()> {
 
 fn run_plan(items: Vec<Item>, origin: Origin, safety: &SafetyArgs, json: bool) -> Result<()> {
     let guard = SafetyGuard::for_current_user()?;
-    let plan = CleanPlan::build(items, origin, &guard);
+    let mut plan = CleanPlan::build(items, origin, &guard);
+    if safety.force {
+        plan.force(&guard);
+    }
     let summary = plan.summary();
     let mode = if safety.dry_run {
         Mode::DryRun
@@ -207,6 +216,9 @@ fn print_plan(plan: &CleanPlan, summary: &PlanSummary, mode: Mode, list_files: b
             if entry.is_permanent() {
                 note.push_str("  [permanent]");
             }
+            if entry.is_forced() {
+                note.push_str("  [forced]");
+            }
             println!(
                 "  {:>9}  {}{note}",
                 format_bytes(item.size),
@@ -228,6 +240,9 @@ fn print_plan(plan: &CleanPlan, summary: &PlanSummary, mode: Mode, list_files: b
         println!("Skipped for safety:");
         for refused in plan.refused() {
             println!("  {}  ({})", short_path(&refused.label), refused.message);
+        }
+        if plan.refused().iter().any(|r| r.overridable) {
+            println!("Add --force to clean the items whose protection can be overridden.");
         }
         println!();
     }

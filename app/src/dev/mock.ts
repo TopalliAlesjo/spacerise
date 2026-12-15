@@ -120,9 +120,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let scanned = false;
 let protectedFolders = ["/Users/demo/Pictures/Archive"];
+let forceWithoutAsking = false;
+const startup = [
+  { id: "background:Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", name: "Xbox Game Bar", kind: "background-app", command: "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", enabled: true, canChange: true, note: null as string | null, running: true, memory: 182e6, pids: [4012], suggestion: { risk: "safe", name: "Xbox Game Bar", reason: "Game overlay for recording and chat. Not needed unless you record or stream games." } as { risk: string; name: string; reason: string } | null },
+  { id: "background:Microsoft.WindowsCalculator_8wekyb3d8bbwe", name: "Calculator", kind: "background-app", command: "Microsoft.WindowsCalculator_8wekyb3d8bbwe", enabled: true, canChange: true, note: null, running: true, memory: 41e6, pids: [5120], suggestion: { risk: "safe", name: "Calculator", reason: "Works the same when you open it; it does not need to run in the background." } },
+  { id: "run-user:Spotify", name: "Spotify", kind: "run-entry", command: "C:\\Users\\demo\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart", enabled: true, canChange: true, note: null, running: true, memory: 310e6, pids: [6001, 6002], suggestion: { risk: "safe", name: "Spotify", reason: "Opens Spotify at sign-in. It starts normally when you open it." } },
+  { id: "run-user:OneDrive", name: "OneDrive", kind: "run-entry", command: "C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background", enabled: true, canChange: true, note: null, running: true, memory: 96e6, pids: [7001], suggestion: { risk: "review", name: "OneDrive", reason: "Keeps your files in sync. Turn off only if you do not use OneDrive." } },
+  { id: "run-machine:SecurityHealth", name: "SecurityHealth", kind: "run-entry", command: "C:\\Windows\\system32\\SecurityHealthSystray.exe", enabled: true, canChange: false, note: "Part of the system", running: true, memory: 12e6, pids: [900], suggestion: null },
+  { id: "run-user:Logitech", name: "Logi Options+", kind: "run-entry", command: "C:\\Program Files\\LogiOptionsPlus\\logioptionsplus_agent.exe", enabled: true, canChange: true, note: null, running: false, memory: 0, pids: [] as number[], suggestion: null },
+];
 function settingsView() {
   return {
     protected: [...protectedFolders],
+    forceWithoutAsking,
     settingsFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/settings.json",
     logFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/clean-log.jsonl",
   };
@@ -180,7 +190,10 @@ export const handlers: Record<string, Handler> = {
     await sleep(200);
     const ids = args.itemIds as number[];
     const items = mockAnalysis().findings.flatMap((f) => f.items).filter((i) => ids.includes(i.id));
-    return mockPlan(items, [{ label: "/Users/demo/Projects/app/node_modules", path: "/Users/demo/Projects/app/node_modules", message: "git: not ignored by .gitignore in /Users/demo/Projects/app" }]);
+    return mockPlan(items, [
+      { label: "/Users/demo/Projects/app/build", path: "/Users/demo/Projects/app/build", message: "git: not ignored by .gitignore in /Users/demo/Projects/app", overridable: true },
+      { label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false },
+    ]);
   },
   preview_paths: async (args) => {
     await sleep(200);
@@ -212,19 +225,32 @@ export const handlers: Record<string, Handler> = {
   memory_status: () => ({
     status: { total: 16e9, used: 12.9e9, available: 3.1e9, swapTotal: 4e9, swapUsed: 1.2e9 },
     apps: [
-      { name: "Google Chrome", memory: 3.4e9, pids: [101, 102, 103, 104, 105, 106], background: false, canQuit: true, note: null },
-      { name: "Xcode", memory: 2.1e9, pids: [201], background: false, canQuit: true, note: null },
-      { name: "Slack", memory: 980e6, pids: [301, 302, 303], background: false, canQuit: true, note: null },
-      { name: "WindowServer", memory: 720e6, pids: [88], background: false, canQuit: false, note: "Part of the system" },
-      { name: "Spotify", memory: 610e6, pids: [401, 402], background: false, canQuit: true, note: null },
-      { name: "mds_stores", memory: 450e6, pids: [91], background: true, canQuit: false, note: "Background process" },
-      { name: "Finder", memory: 220e6, pids: [77], background: false, canQuit: false, note: "Part of the system" },
-      { name: "Spacerise", memory: 140e6, pids: [500], background: false, canQuit: false, note: "Running Spacerise" },
+      { name: "Google Chrome", memory: 3.4e9, pids: [101, 102, 103, 104, 105, 106], background: false, canQuit: true, canStop: true, note: null },
+      { name: "Xcode", memory: 2.1e9, pids: [201], background: false, canQuit: true, canStop: true, note: null },
+      { name: "Slack", memory: 980e6, pids: [301, 302, 303], background: false, canQuit: true, canStop: true, note: null },
+      { name: "WindowServer", memory: 720e6, pids: [88], background: false, canQuit: false, canStop: false, note: "Part of the system" },
+      { name: "Spotify", memory: 610e6, pids: [401, 402], background: false, canQuit: true, canStop: true, note: null },
+      { name: "mds_stores", memory: 450e6, pids: [91], background: true, canQuit: false, canStop: true, note: "Background process" },
+      { name: "Finder", memory: 220e6, pids: [77], background: false, canQuit: false, canStop: false, note: "Part of the system" },
+      { name: "Spacerise", memory: 140e6, pids: [500], background: false, canQuit: false, canStop: false, note: "Running Spacerise" },
     ],
     otherMemory: 4.1e9,
     quitSupported: true,
   }),
   get_settings: () => settingsView(),
+  set_force_without_asking: (args) => {
+    forceWithoutAsking = args.value as boolean;
+    return settingsView();
+  },
+  force_plan: async () => {
+    await sleep(200);
+    const forced = { ...item("/Users/demo/Projects/app/build", 820e6, "review", "user", "system-cache"), index: lastPlan.entries.length, forced: true };
+    const entries = [...lastPlan.entries, forced];
+    lastPlan = { entries };
+    const total = entries.reduce((s, e) => s + e.size, 0);
+    const permanent = entries.filter((e) => e.permanent).reduce((s, e) => s + e.size, 0);
+    return { planId: Date.now(), entries, refused: [{ label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false }], totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
+  },
   protect_folder: (args) => {
     protectedFolders.push(args.path as string);
     return settingsView();
@@ -232,6 +258,33 @@ export const handlers: Record<string, Handler> = {
   unprotect_folder: (args) => {
     protectedFolders = protectedFolders.filter((p) => p !== args.path);
     return settingsView();
+  },
+  stop_application: async () => {
+    await sleep(300);
+    return null;
+  },
+  startup_items: async () => {
+    await sleep(300);
+    return startup.map((i) => ({ ...i }));
+  },
+  set_startup_enabled: async (args) => {
+    await sleep(200);
+    const item = startup.find((i) => i.id === args.id);
+    if (!item) throw new Error("not found");
+    item.enabled = args.enabled as boolean;
+    if (!item.enabled && args.stopNow) {
+      item.running = false;
+      item.memory = 0;
+    }
+    return { ...item };
+  },
+  stop_startup_item: async (args) => {
+    const item = startup.find((i) => i.id === args.id);
+    if (item) {
+      item.running = false;
+      item.memory = 0;
+    }
+    return null;
   },
   quit_application: async () => {
     await sleep(400);
@@ -287,9 +340,9 @@ export const handlers: Record<string, Handler> = {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const history: any[] = [];
-let lastPlan = { entries: [] as Array<ReturnType<typeof item> & { index: number }> };
+let lastPlan = { entries: [] as Array<ReturnType<typeof item> & { index: number; forced: boolean }> };
 function mockPlan(items: ReturnType<typeof item>[], refused: unknown[]) {
-  const entries = items.map((it, index) => ({ ...it, index }));
+  const entries = items.map((it, index) => ({ ...it, index, forced: false }));
   lastPlan = { entries };
   const total = items.reduce((s, i) => s + i.size, 0);
   const permanent = items.filter((i) => i.permanent).reduce((s, i) => s + i.size, 0);

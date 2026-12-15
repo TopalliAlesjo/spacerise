@@ -2965,6 +2965,7 @@ dependencies = [
  "blake3",
  "directories",
  "ignore",
+ "plist",
  "rayon",
  "serde",
  "serde_json",
@@ -2973,6 +2974,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "trash",
+ "winreg",
 ]
 
 [[package]]

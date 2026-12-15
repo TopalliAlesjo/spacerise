@@ -40,6 +40,9 @@ enum Command {
     Old(commands::finders::OldArgs),
     /// Show RAM use and the apps using the most memory.
     Memory(commands::memory::MemoryArgs),
+    /// Programs that start by themselves: list, disable, enable, stop.
+    #[command(subcommand)]
+    Startup(commands::startup::StartupCommand),
     /// Manage folders Spacerise must never clean.
     #[command(subcommand)]
     Protect(commands::protect::ProtectCommand),
@@ -63,6 +66,7 @@ fn main() -> Result<()> {
         Command::Old(args) => commands::finders::run_old(args, cli.json),
         Command::Memory(args) => commands::memory::run(args, cli.json),
         Command::Protect(command) => commands::protect::run(command, cli.json),
+        Command::Startup(command) => commands::startup::run(command, cli.json),
         Command::History(args) => commands::history::run(args, cli.json),
         Command::Info => print_info(cli.json),
     }

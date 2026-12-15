@@ -19,6 +19,12 @@ thiserror.workspace = true
 toml.workspace = true
 trash.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+plist.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+
 [dev-dependencies]
 anyhow.workspace = true
 sysinfo.workspace = true

@@ -48,8 +48,11 @@ pub struct AppMemory {
     pub pids: Vec<u32>,
     /// A background process rather than an app with windows (macOS: not inside a `.app`).
     pub background: bool,
-    /// Whether Spacerise can ask this app to quit.
+    /// Whether Spacerise can ask this app to quit (like choosing Quit in its menu).
     pub can_quit: bool,
+    /// Whether Spacerise can stop its processes (SIGTERM; on Windows a close request, then
+    /// a forced stop for processes without a window). Used for background processes.
+    pub can_stop: bool,
     /// Why it cannot be quit from here, when it cannot.
     pub note: Option<String>,
 }
@@ -256,6 +259,7 @@ pub fn memory_report(limit: usize) -> MemoryReport {
             pids: Vec::new(),
             background: cfg!(target_os = "macos"),
             can_quit: true,
+            can_stop: true,
             note: None,
         });
         if in_app_bundle(process.exe()) {
@@ -263,12 +267,20 @@ pub fn memory_report(limit: usize) -> MemoryReport {
         }
         entry.memory += process.memory();
         entry.pids.push(pid.as_u32());
-        let note = if is_protected(&name) {
+        let hard = if is_protected(&name) {
             Some("Part of the system")
         } else if !owned {
             Some("System process or another user's")
         } else if lineage.contains(pid) {
             Some("Running Spacerise")
+        } else {
+            None
+        };
+        if hard.is_some() {
+            entry.can_stop = false;
+        }
+        let note = if hard.is_some() {
+            hard
         } else if !quit_supported() {
             Some("Quit it from the app or your system monitor")
         } else {
@@ -339,6 +351,31 @@ pub fn quit_app(request: &QuitRequest) -> Result<()> {
     graceful_quit(&app.name, &pids)
 }
 
+/// Stops a background process (or an app on Linux, where there is no graceful quit). The
+/// request is checked again against the live process list, like [`quit_app`].
+pub fn stop_app(request: &QuitRequest) -> Result<()> {
+    let report = memory_report(usize::MAX);
+    let app = report
+        .apps
+        .iter()
+        .find(|a| a.name == request.name)
+        .ok_or_else(|| Error::InvalidInput(format!("{} is not running", request.name)))?;
+    if !app.can_stop {
+        return Err(Error::InvalidInput(format!(
+            "{} cannot be stopped from Spacerise: {}",
+            app.name,
+            app.note.as_deref().unwrap_or("protected")
+        )));
+    }
+    let pids: Vec<u32> = request
+        .pids
+        .iter()
+        .copied()
+        .filter(|p| app.pids.contains(p))
+        .collect();
+    stop_processes(&pids, &app.name)
+}
+
 /// macOS: the same Apple Event as choosing Quit in the app's menu. The name is passed as an
 /// argument to the script, never pasted into it.
 #[cfg(target_os = "macos")]
@@ -393,6 +430,68 @@ fn graceful_quit(_name: &str, _pids: &[u32]) -> Result<()> {
     Err(Error::InvalidInput(
         "quitting apps is only supported on macOS and Windows".into(),
     ))
+}
+
+/// Stops processes now. On macOS and Linux they get SIGTERM, which lets them close cleanly.
+/// On Windows they are first asked to close; a process with no window cannot be asked, so
+/// it is ended. Only processes of the current user can be stopped.
+pub fn stop_processes(pids: &[u32], name: &str) -> Result<()> {
+    if pids.is_empty() {
+        return Err(Error::InvalidInput(format!("{name} is not running")));
+    }
+    #[cfg(unix)]
+    {
+        use sysinfo::{Pid, ProcessesToUpdate, Signal, System};
+        let Ok(mut sys) = System::new() else {
+            return Err(Error::InvalidInput("cannot read processes".into()));
+        };
+        let list: Vec<Pid> = pids.iter().map(|p| Pid::from_u32(*p)).collect();
+        sys.refresh_processes(ProcessesToUpdate::Some(&list), true);
+        let mut stopped = 0;
+        for pid in &list {
+            if let Some(process) = sys.process(*pid)
+                && process.kill_with(Signal::Term).unwrap_or(false)
+            {
+                stopped += 1;
+            }
+        }
+        if stopped == 0 {
+            return Err(Error::InvalidInput(format!("{name} could not be stopped")));
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let program = crate::process::find_program("taskkill")
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows\System32\taskkill.exe"));
+        let mut args: Vec<String> = Vec::new();
+        for pid in pids {
+            args.push("/PID".into());
+            args.push(pid.to_string());
+        }
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = crate::process::run(&program, &refs, Duration::from_secs(30))?;
+        if out.success {
+            return Ok(());
+        }
+        // Windowless processes only accept a forced stop.
+        let mut forced = vec!["/F"];
+        forced.extend(refs.iter().copied());
+        let out = crate::process::run(&program, &forced, Duration::from_secs(30))?;
+        if out.success {
+            Ok(())
+        } else {
+            Err(Error::Tool {
+                tool: "taskkill".into(),
+                message: out.stderr.trim().to_string(),
+            })
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (pids, name);
+        Err(Error::InvalidInput("not supported on this system".into()))
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +567,34 @@ mod tests {
                 assert!(!app.can_quit);
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_process_ends_it() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        stop_processes(&[child.id()], "sleep").unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success(), "sleep should have been terminated");
+    }
+
+    #[test]
+    fn system_and_own_processes_cannot_be_stopped() {
+        let report = memory_report(usize::MAX);
+        let me = std::process::id();
+        for app in &report.apps {
+            if app.pids.contains(&me) || is_protected(&app.name) {
+                assert!(!app.can_stop, "{} is stoppable", app.name);
+            }
+        }
+        let finder = QuitRequest {
+            name: "Finder".into(),
+            pids: vec![1],
+        };
+        assert!(stop_app(&finder).is_err());
     }
 
     #[test]

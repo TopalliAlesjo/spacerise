@@ -199,12 +199,14 @@ export type Mode = "dryRun" | "trash" | "permanent";
 
 export interface PlanEntry extends Omit<CleanItem, "id"> {
   index: number;
+  forced: boolean;
 }
 
 export interface Refused {
   label: string;
   path: string | null;
   message: string;
+  overridable: boolean;
 }
 
 export interface PlanView {
@@ -254,6 +256,7 @@ export interface HistoryRecord extends CleanReport {
 
 export const previewClean = (itemIds: number[]) => invoke<PlanView>("preview_clean", { itemIds });
 export const previewPaths = (paths: string[]) => invoke<PlanView>("preview_paths", { paths });
+export const forcePlan = (planId: number) => invoke<PlanView>("force_plan", { planId });
 export const planFiles = (planId: number, index: number, limit = 500) =>
   invoke<{ files: string[]; truncated: boolean }>("plan_files", { planId, index, limit });
 export const cleanHistory = () => invoke<HistoryRecord[]>("clean_history");
@@ -353,6 +356,7 @@ export interface AppMemory {
   pids: number[];
   background: boolean;
   canQuit: boolean;
+  canStop: boolean;
   note: string | null;
 }
 
@@ -371,10 +375,47 @@ export const quitApplication = (app: AppMemory) =>
 
 export interface SettingsView {
   protected: string[];
+  forceWithoutAsking: boolean;
   settingsFile: string | null;
   logFile: string | null;
 }
 
 export const getSettings = () => invoke<SettingsView>("get_settings");
 export const protectFolder = (path: string) => invoke<SettingsView>("protect_folder", { path });
+export const setForceWithoutAsking = (value: boolean) =>
+  invoke<SettingsView>("set_force_without_asking", { value });
 export const unprotectFolder = (path: string) => invoke<SettingsView>("unprotect_folder", { path });
+
+// ── Startup & background ──────────────────────────────────────────────────────
+
+export type StartupKind = "launch-agent" | "run-entry" | "startup-folder" | "background-app" | "autostart" | "systemd-service";
+
+export const STARTUP_KIND_LABELS: Record<StartupKind, string> = {
+  "launch-agent": "Launch agent",
+  "run-entry": "Starts at sign-in",
+  "startup-folder": "Startup folder",
+  "background-app": "Background app",
+  autostart: "Autostart",
+  "systemd-service": "User service",
+};
+
+export interface StartupItem {
+  id: string;
+  name: string;
+  kind: StartupKind;
+  command: string;
+  enabled: boolean;
+  canChange: boolean;
+  note: string | null;
+  running: boolean;
+  memory: number;
+  pids: number[];
+  suggestion: { risk: Risk; name: string; reason: string } | null;
+}
+
+export const startupItems = () => invoke<StartupItem[]>("startup_items");
+export const setStartupEnabled = (id: string, enabled: boolean, stopNow: boolean) =>
+  invoke<StartupItem>("set_startup_enabled", { id, enabled, stopNow });
+export const stopStartupItem = (id: string) => invoke<void>("stop_startup_item", { id });
+export const stopApplication = (app: AppMemory) =>
+  invoke<void>("stop_application", { request: { name: app.name, pids: app.pids } });

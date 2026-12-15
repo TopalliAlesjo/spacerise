@@ -18,6 +18,9 @@ const FILE_NAME: &str = "settings.json";
 pub struct Settings {
     /// Folders (or files) that are never cleaned.
     pub protected: Vec<PathBuf>,
+    /// "Don't ask again" for Force: skip the confirmation when forced items go to the trash.
+    /// Permanent deletion always asks.
+    pub force_without_asking: bool,
 }
 
 /// Where the settings file lives: `<config dir>/settings.json`.

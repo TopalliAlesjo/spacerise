@@ -17,6 +17,13 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let confirmDialog = $state<HTMLDialogElement>();
+  /** The plan after "Force" (replaces the one passed in). */
+  let forcedPlan = $state<api.PlanView | null>(null);
+  const view = $derived(forcedPlan ?? plan);
+  let askConfirm = $state(false);
+  let dontAskAgain = $state(false);
+  let forceWithoutAsking = $state(false);
   let mode = $state<"trash" | "permanent">("trash");
   let typed = $state("");
   let running = $state(false);
@@ -26,13 +33,49 @@
   let files = $state<Record<number, { files: string[]; truncated: boolean } | "loading">>({});
   let showRefused = $state(false);
 
-  const needsConfirm = $derived(mode === "permanent" || plan.permanentBytes > 0);
+  const needsConfirm = $derived(mode === "permanent" || view.permanentBytes > 0);
   const confirmed = $derived(typed.trim().toUpperCase() === "DELETE");
-  const canRun = $derived(plan.entries.length > 0 && (mode === "trash" || confirmed));
+  const canRun = $derived(view.entries.length > 0 && (mode === "trash" || confirmed));
 
   $effect(() => {
     dialog?.showModal();
+    api
+      .getSettings()
+      .then((st) => (forceWithoutAsking = st.forceWithoutAsking))
+      .catch(() => {});
   });
+
+  $effect(() => {
+    if (askConfirm) confirmDialog?.showModal();
+  });
+
+  const overridable = $derived(view.refused.filter((r) => r.overridable));
+  const hardRefused = $derived(view.refused.filter((r) => !r.overridable));
+  /** The question is only skipped when forced items go to the trash (recoverable). */
+  const canSkipQuestion = $derived(mode === "trash" && view.permanentBytes === 0);
+
+  function requestForce() {
+    if (forceWithoutAsking && canSkipQuestion) forceAndClean();
+    else askConfirm = true;
+  }
+
+  async function forceAndClean() {
+    confirmDialog?.close();
+    askConfirm = false;
+    if (dontAskAgain && canSkipQuestion) {
+      forceWithoutAsking = true;
+      api.setForceWithoutAsking(true).catch(() => {});
+    }
+    error = "";
+    try {
+      forcedPlan = await api.forcePlan(view.planId);
+    } catch (e) {
+      error = api.errorMessage(e);
+      return;
+    }
+    // The confirmation above stands in for typing DELETE when deleting permanently.
+    await run(mode, mode === "permanent" || (needsConfirm && confirmed));
+  }
 
   async function toggleFiles(entry: api.PlanEntry) {
     if (files[entry.index]) {
@@ -41,19 +84,19 @@
     }
     files[entry.index] = "loading";
     try {
-      files[entry.index] = await api.planFiles(plan.planId, entry.index, 500);
+      files[entry.index] = await api.planFiles(view.planId, entry.index, 500);
     } catch (e) {
       error = api.errorMessage(e);
       delete files[entry.index];
     }
   }
 
-  async function run(runMode: api.Mode) {
+  async function run(runMode: api.Mode, confirmPermanent = needsConfirm && confirmed) {
     running = true;
     error = "";
     progress = null;
     try {
-      report = await api.executeClean(plan.planId, runMode, needsConfirm && confirmed, (p) => (progress = p));
+      report = await api.executeClean(view.planId, runMode, confirmPermanent, (p) => (progress = p));
       if (runMode !== "dryRun") onDone(report);
     } catch (e) {
       error = api.errorMessage(e);
@@ -77,7 +120,7 @@
     {#if report}
       <h2 id="preview-title">{report.mode === "dryRun" ? "Dry run finished" : "Done"}</h2>
       {#if report.mode === "dryRun"}
-        <p>Nothing was changed. Cleaning would free <strong>{formatBytes(plan.totalBytes)}</strong>.</p>
+        <p>Nothing was changed. Cleaning would free <strong>{formatBytes(view.totalBytes)}</strong>.</p>
       {:else}
         <p class="big">{formatBytes(report.freedBytes)} freed</p>
         <p class="muted">
@@ -108,15 +151,16 @@
     {:else}
       <h2 id="preview-title">Review before cleaning</h2>
       <p class="muted">
-        {formatCount(plan.entries.length)} items · <strong>{formatBytes(plan.totalBytes)}</strong>. Check the list: only these
+        {formatCount(view.entries.length)} items · <strong>{formatBytes(view.totalBytes)}</strong>. Check the list: only these
         exact paths will be touched.
       </p>
 
       <ul class="list entries">
-        {#each plan.entries as entry (entry.index)}
+        {#each view.entries as entry (entry.index)}
           <li>
             <div class="row">
               <span class="mono path" title={entry.label}>{label(entry)}</span>
+              {#if entry.forced}<span class="badge caution">forced</span>{/if}
               {#if entry.permanent}<span class="badge caution">permanent</span>{/if}
               <span class="size">{formatBytes(entry.size)}</span>
               {#if entry.action.type === "delete"}
@@ -140,17 +184,40 @@
         {/each}
       </ul>
 
-      {#if plan.refused.length > 0}
-        <button class="btn small ghost refused-toggle" onclick={() => (showRefused = !showRefused)}>
+      {#if view.refused.length > 0}
+        <button class="btn small ghost refused-toggle" onclick={() => (showRefused = !showRefused)} aria-expanded={showRefused}>
           <Icon name="shield" size={14} />
-          {plan.refused.length} item{plan.refused.length === 1 ? "" : "s"} will be skipped for safety
+          {view.refused.length} item{view.refused.length === 1 ? "" : "s"} will be skipped for safety
         </button>
         {#if showRefused}
           <ul class="list">
-            {#each plan.refused as r (r.label)}
-              <li><span class="mono path">{shortPath(r.label, ui.home)}</span><span class="muted small">{r.message}</span></li>
+            {#each view.refused as r (r.label)}
+              <li>
+                <div class="row">
+                  {#if !r.overridable}<span class="lock" title="Always protected"><Icon name="lock" size={13} /></span>{/if}
+                  <span class="mono path">{shortPath(r.label, ui.home)}</span>
+                </div>
+                <span class="muted small">{r.message}</span>
+              </li>
             {/each}
           </ul>
+          {#if hardRefused.length > 0}
+            <p class="muted small">
+              <Icon name="lock" size={12} /> System folders, other users' files, key folders, passwords and keys, and folders
+              you protected in Settings are never cleaned, even with Force.
+            </p>
+          {/if}
+        {/if}
+        {#if overridable.length > 0}
+          <div class="force">
+            <span>
+              <strong>{overridable.length} skipped item{overridable.length === 1 ? "" : "s"}</strong> can be cleaned anyway
+              <span class="muted">(git work, app data, changed or cloud-only files)</span>
+            </span>
+            <button class="btn danger small" onclick={requestForce} disabled={running}>
+              <Icon name="alert" size={14} /> Force clean
+            </button>
+          </div>
         {/if}
       {/if}
 
@@ -166,8 +233,8 @@
         </label>
       </fieldset>
 
-      {#if plan.permanentBytes > 0}
-        <p class="warn"><Icon name="alert" size={14} /> {formatBytes(plan.permanentBytes)} are permanent actions (Docker, emptying the trash) and never go to the trash.{mode === "trash" ? " They are skipped unless you type DELETE below." : ""}</p>
+      {#if view.permanentBytes > 0}
+        <p class="warn"><Icon name="alert" size={14} /> {formatBytes(view.permanentBytes)} are permanent actions (Docker, emptying the trash) and never go to the trash.{mode === "trash" ? " They are skipped unless you type DELETE below." : ""}</p>
       {/if}
       {#if needsConfirm}
         <label class="confirm">
@@ -189,7 +256,7 @@
           <button class="btn" onclick={() => api.cancelOperation()}>Stop</button>
         {/if}
         <button class="btn" onclick={close} disabled={running}>Cancel</button>
-        <button class="btn" onclick={() => run("dryRun")} disabled={running || plan.entries.length === 0}>Dry run</button>
+        <button class="btn" onclick={() => run("dryRun")} disabled={running || view.entries.length === 0}>Dry run</button>
         <button
           class="btn {mode === 'permanent' ? 'danger' : 'primary'}"
           onclick={() => run(mode)}
@@ -202,6 +269,33 @@
     {/if}
   </div>
 </dialog>
+
+{#if askConfirm}
+  <dialog class="confirm-dialog" bind:this={confirmDialog} onclose={() => (askConfirm = false)} aria-labelledby="force-title">
+    <div class="sheet">
+      <h2 id="force-title">Force clean {overridable.length} skipped item{overridable.length === 1 ? "" : "s"}?</h2>
+      <p class="muted">
+        Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the
+        review, or files stored in the cloud.
+        {#if mode === "permanent"}
+          <strong class="danger-text">Everything in this review will be deleted permanently, with no way to restore it.</strong>
+        {:else}
+          Everything in this review will be moved to the Trash, so you can still restore it.
+        {/if}
+      </p>
+      {#if canSkipQuestion}
+        <label class="dont-ask"><input type="checkbox" bind:checked={dontAskAgain} /> Don't ask me again</label>
+      {/if}
+      <div class="actions">
+        <button class="btn" onclick={() => confirmDialog?.close()}>Cancel</button>
+        <button class="btn danger" onclick={forceAndClean}>
+          <Icon name="trash" size={16} />
+          {mode === "permanent" ? "Force and delete permanently" : "Force and move to Trash"}
+        </button>
+      </div>
+    </div>
+  </dialog>
+{/if}
 
 <style>
   dialog {
@@ -364,6 +458,38 @@
   }
 
   .error {
+    color: var(--danger);
+  }
+
+  .force {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+    border-radius: 10px;
+    background: var(--danger-soft);
+    font-size: 13px;
+  }
+
+  .lock {
+    display: grid;
+    color: var(--text-muted);
+  }
+
+  .confirm-dialog {
+    width: min(480px, calc(100vw - 48px));
+  }
+
+  .dont-ask {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .danger-text {
     color: var(--danger);
   }
 

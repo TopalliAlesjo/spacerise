@@ -1,0 +1,661 @@
+//! Programs that start by themselves: list them, stop them now, and turn their automatic
+//! start off (or back on).
+//!
+//! Turning a program off is always reversible and never uninstalls anything:
+//! - **macOS**: LaunchAgents are disabled for this user with `launchctl disable` (no
+//!   administrator rights needed; the plist is not touched) and stopped with `bootout`.
+//! - **Windows**: "Run" entries and Startup-folder shortcuts are disabled the way Task
+//!   Manager does it (the `StartupApproved` registry key); Store apps such as Xbox Game Bar
+//!   lose their background permission (`BackgroundAccessApplications`).
+//! - **Linux**: XDG autostart entries get a per-user copy with `Hidden=true`; systemd user
+//!   services are disabled with `systemctl --user disable --now`.
+//!
+//! Items that belong to the system or the desktop are listed but cannot be changed, and
+//! items installed for all users that need administrator rights say so.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::rules::{Risk, glob};
+use crate::{Error, Result};
+
+/// How a program is started automatically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartupKind {
+    /// macOS LaunchAgent (runs in your session).
+    LaunchAgent,
+    /// Windows "Run" registry entry.
+    RunEntry,
+    /// Shortcut in the Windows Startup folder.
+    StartupFolder,
+    /// Windows Store app allowed to run in the background.
+    BackgroundApp,
+    /// Linux XDG autostart entry.
+    Autostart,
+    /// Linux systemd user service.
+    SystemdService,
+}
+
+impl StartupKind {
+    /// Human-readable name.
+    pub fn label(self) -> &'static str {
+        match self {
+            StartupKind::LaunchAgent => "Launch agent",
+            StartupKind::RunEntry => "Starts at sign-in",
+            StartupKind::StartupFolder => "Startup folder",
+            StartupKind::BackgroundApp => "Background app",
+            StartupKind::Autostart => "Autostart",
+            StartupKind::SystemdService => "User service",
+        }
+    }
+}
+
+/// Why Spacerise suggests turning an item off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    /// Safe: not needed by most people. Review: useful to some.
+    pub risk: Risk,
+    /// Friendly name of the program.
+    pub name: String,
+    /// One sentence for the user.
+    pub reason: String,
+}
+
+/// A program that starts by itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupItem {
+    /// Stable id used to change it, `<kind>:<key>`.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// How it starts.
+    pub kind: StartupKind,
+    /// What it runs (path or command), for display.
+    pub command: String,
+    /// Whether it starts automatically now.
+    pub enabled: bool,
+    /// Whether Spacerise can turn it off or on.
+    pub can_change: bool,
+    /// Why it cannot be changed, when it cannot.
+    pub note: Option<String>,
+    /// Whether it is running right now.
+    pub running: bool,
+    /// Memory used by its processes right now, in bytes.
+    pub memory: u64,
+    /// Process ids that belong to it.
+    pub pids: Vec<u32>,
+    /// Suggestion to turn it off, for programs most people do not need running.
+    pub suggestion: Option<Suggestion>,
+    /// Executable file name used to find its processes (lowercase, no `.exe`).
+    #[serde(skip)]
+    pub(crate) exe_name: Option<String>,
+    /// File the item comes from (plist, `.desktop` file, shortcut), when there is one.
+    #[serde(skip)]
+    pub(crate) source: Option<PathBuf>,
+}
+
+impl StartupItem {
+    /// A new item with the fields every platform fills in.
+    #[cfg_attr(
+        not(any(target_os = "macos", windows, target_os = "linux")),
+        allow(dead_code)
+    )]
+    pub(crate) fn new(
+        id: String,
+        name: String,
+        kind: StartupKind,
+        command: String,
+        enabled: bool,
+    ) -> Self {
+        StartupItem {
+            exe_name: exe_name(&command),
+            id,
+            name,
+            kind,
+            command,
+            enabled,
+            can_change: true,
+            note: None,
+            running: false,
+            memory: 0,
+            pids: Vec::new(),
+            suggestion: None,
+            source: None,
+        }
+    }
+
+    /// The part of the id after `<kind>:`.
+    pub(crate) fn key(&self) -> &str {
+        self.id.split_once(':').map_or(self.id.as_str(), |(_, k)| k)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownApp {
+    os: String,
+    name: String,
+    #[serde(rename = "match")]
+    patterns: Vec<String>,
+    risk: Risk,
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct KnownFile {
+    app: Vec<KnownApp>,
+}
+
+const KNOWN: &str = include_str!("../../rules/startup.toml");
+
+fn this_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+fn known_apps(os: &str) -> Vec<KnownApp> {
+    toml::from_str::<KnownFile>(KNOWN)
+        .map(|f| f.app)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.os == os || a.os == "all")
+        .collect()
+}
+
+/// Case-insensitive wildcard match on any of the item's names.
+fn matches_any(pattern: &str, candidates: &[&str]) -> bool {
+    let pattern = pattern.to_lowercase();
+    candidates
+        .iter()
+        .any(|c| glob::matches(&pattern, &c.to_lowercase()))
+}
+
+/// The suggestion for an item, from the known list for `os`.
+pub fn suggest(os: &str, candidates: &[&str]) -> Option<Suggestion> {
+    known_apps(os)
+        .into_iter()
+        .find(|app| app.patterns.iter().any(|p| matches_any(p, candidates)))
+        .map(|app| Suggestion {
+            risk: app.risk,
+            name: app.name,
+            reason: app.reason,
+        })
+}
+
+/// Desktop and system components: listed, never changed (case-insensitive patterns).
+const PROTECTED: &[&str] = &[
+    // macOS
+    "com.apple.*",
+    // Windows
+    "SecurityHealth*",
+    "Windows Defender*",
+    "Microsoft.Windows.*",
+    "Microsoft.SecHealthUI*",
+    "Microsoft.WindowsStore*",
+    "Microsoft.DesktopAppInstaller*",
+    "ctfmon*",
+    "RtkAudUService*",
+    "IgfxTray*",
+    // Linux desktops
+    "gnome-keyring*",
+    "org.gnome.SettingsDaemon*",
+    "gsd-*",
+    "at-spi*",
+    "xdg-user-dirs*",
+    "xdg-desktop-portal*",
+    "pipewire*",
+    "wireplumber*",
+    "pulseaudio*",
+    "dbus*",
+    "polkit*",
+    "gvfs*",
+    "geoclue*",
+    "snap-userd*",
+    "kdeconnect*",
+    "plasma*",
+    "kwin*",
+    "org.kde.*",
+    "xfce4-*",
+    "xfsettingsd*",
+    "nm-applet*",
+    "blueman*",
+    "print-applet*",
+    "spice-vdagent*",
+    "gnome-shell*",
+    "gnome-session*",
+    "ibus*",
+    "fcitx*",
+];
+
+/// Whether an item belongs to the system or the desktop.
+pub fn is_protected(candidates: &[&str]) -> bool {
+    PROTECTED.iter().any(|p| matches_any(p, candidates))
+}
+
+/// The file name of an executable or command, lowercase and without `.exe`.
+pub fn exe_name(command: &str) -> Option<String> {
+    let command = command.trim();
+    // Quoted path: "C:\Program Files\App\app.exe" --flag
+    let path = if let Some(rest) = command.strip_prefix('"') {
+        rest.split('"').next().unwrap_or(rest)
+    } else {
+        command.split_whitespace().next().unwrap_or(command)
+    };
+    let name = path.rsplit(['/', '\\']).next()?.to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Running processes by lowercase executable name (without `.exe`): pids and memory.
+fn process_index() -> HashMap<String, (Vec<u32>, u64)> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
+    let kind = ProcessRefreshKind::nothing()
+        .with_memory()
+        .with_exe(UpdateKind::OnlyIfNotSet)
+        .without_tasks();
+    let Ok(mut sys) = System::new_with_specifics(RefreshKind::nothing().with_processes(kind))
+    else {
+        return HashMap::new();
+    };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    let mut index: HashMap<String, (Vec<u32>, u64)> = HashMap::new();
+    for (pid, process) in sys.processes() {
+        let name = process
+            .exe()
+            .and_then(|e| e.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| process.name().to_string_lossy().into_owned())
+            .to_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
+        let entry = index.entry(name).or_default();
+        entry.0.push(pid.as_u32());
+        entry.1 += process.memory();
+    }
+    index
+}
+
+/// Every program that starts by itself on this computer, suggested ones first.
+pub fn list_startup_items() -> Vec<StartupItem> {
+    #[cfg(target_os = "macos")]
+    let mut items = macos::list();
+    #[cfg(windows)]
+    let mut items = windows::list();
+    #[cfg(target_os = "linux")]
+    let mut items = linux::list();
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    let mut items: Vec<StartupItem> = Vec::new();
+
+    let processes = process_index();
+    for item in &mut items {
+        if !item.running
+            && let Some(name) = &item.exe_name
+            && let Some((pids, memory)) = processes.get(name)
+        {
+            item.running = true;
+            item.pids = pids.clone();
+            item.memory = *memory;
+        } else if item.running && item.memory == 0 {
+            item.memory = item
+                .exe_name
+                .as_ref()
+                .and_then(|n| processes.get(n))
+                .map_or(0, |(_, m)| *m);
+        }
+        let key = item.key().to_string();
+        let exe = item.exe_name.clone().unwrap_or_default();
+        let candidates = [key.as_str(), item.name.as_str(), exe.as_str()];
+        if is_protected(&candidates) {
+            item.can_change = false;
+            item.note.get_or_insert_with(|| "Part of the system".into());
+        } else {
+            item.suggestion = suggest(this_os(), &candidates);
+        }
+    }
+    items.sort_by(|a, b| {
+        let rank = |i: &StartupItem| match (&i.suggestion, i.enabled) {
+            (Some(s), true) if s.risk == Risk::Safe => 0,
+            (Some(_), true) => 1,
+            (None, true) => 2,
+            _ => 3,
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| b.memory.cmp(&a.memory))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    items
+}
+
+fn find(id: &str) -> Result<StartupItem> {
+    list_startup_items()
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| Error::InvalidInput(format!("{id} is no longer a startup item")))
+}
+
+/// Turns an item's automatic start on or off. With `stop_now`, a disabled item is also
+/// stopped if it is running.
+pub fn set_enabled(id: &str, enabled: bool, stop_now: bool) -> Result<StartupItem> {
+    let item = find(id)?;
+    if !item.can_change {
+        return Err(Error::InvalidInput(format!(
+            "{} cannot be changed from Spacerise: {}",
+            item.name,
+            item.note.as_deref().unwrap_or("protected")
+        )));
+    }
+    #[cfg(target_os = "macos")]
+    macos::set_enabled(&item, enabled)?;
+    #[cfg(windows)]
+    windows::set_enabled(&item, enabled)?;
+    #[cfg(target_os = "linux")]
+    linux::set_enabled(&item, enabled)?;
+    if !enabled && stop_now && item.running {
+        stop_item(&item)?;
+    }
+    find(id).or(Ok(StartupItem {
+        enabled,
+        running: false,
+        ..item
+    }))
+}
+
+/// Stops a startup item's processes now (it may start again at the next sign-in unless it
+/// is also turned off).
+pub fn stop(id: &str) -> Result<()> {
+    let item = find(id)?;
+    if !item.can_change {
+        return Err(Error::InvalidInput(format!(
+            "{} cannot be stopped from Spacerise",
+            item.name
+        )));
+    }
+    stop_item(&item)
+}
+
+fn stop_item(item: &StartupItem) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if macos::stop(item).is_ok() && item.kind == StartupKind::LaunchAgent {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if item.kind == StartupKind::SystemdService {
+        return linux::stop(item);
+    }
+    crate::memory::stop_processes(&item.pids, &item.name)
+}
+
+/// Spacerise's own per-user folder for autostart overrides and similar (Linux).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn xdg_config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| crate::paths::home_dir().map(|h| h.join(".config")))
+}
+
+/// Display name for a program from its path: the `.app` bundle on macOS, else the file name.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn display_name(command: &str, fallback: &str) -> String {
+    let path = Path::new(command);
+    if let Some(app) = path
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .find_map(|c| c.strip_suffix(".app"))
+    {
+        return app.to_string();
+    }
+    fallback.to_string()
+}
+
+// ── Parsers shared with tests (platform independent) ───────────────────────────
+
+/// Parses `launchctl print-disabled gui/<uid>`: label → disabled.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_launchctl_disabled(output: &str) -> HashMap<String, bool> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (label, value) = line.trim().split_once("=>")?;
+            let label = label.trim().trim_matches('"').to_string();
+            let disabled = match value.trim() {
+                "disabled" | "true" => true,
+                "enabled" | "false" => false,
+                _ => return None,
+            };
+            Some((label, disabled))
+        })
+        .collect()
+}
+
+/// Parses `launchctl list`: label → pid (only running ones).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_launchctl_list(output: &str) -> HashMap<String, u32> {
+    output
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let pid = parts.next()?.trim().parse::<u32>().ok()?;
+            let _status = parts.next()?;
+            let label = parts.next()?.trim().to_string();
+            Some((label, pid))
+        })
+        .collect()
+}
+
+/// Whether a Windows `StartupApproved` value marks the entry disabled (odd first byte:
+/// 0x03 / 0x07 disabled, 0x02 / 0x06 enabled).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn startup_approved_disabled(bytes: &[u8]) -> bool {
+    bytes.first().is_some_and(|b| b & 1 == 1)
+}
+
+/// A parsed `.desktop` autostart entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) struct DesktopEntry {
+    pub name: Option<String>,
+    pub exec: Option<String>,
+    pub hidden: bool,
+    pub gnome_enabled: bool,
+}
+
+/// Parses the `[Desktop Entry]` group of a `.desktop` file.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_desktop_entry(text: &str) -> DesktopEntry {
+    let mut entry = DesktopEntry {
+        name: None,
+        exec: None,
+        hidden: false,
+        gnome_enabled: true,
+    };
+    let mut in_group = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_group = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_group {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "Name" => entry.name = Some(value.to_string()),
+            "Exec" => entry.exec = Some(value.to_string()),
+            "Hidden" => entry.hidden = value.eq_ignore_ascii_case("true"),
+            "X-GNOME-Autostart-enabled" => {
+                entry.gnome_enabled = !value.eq_ignore_ascii_case("false")
+            }
+            _ => {}
+        }
+    }
+    entry
+}
+
+/// Returns `text` with `Hidden=<hidden>` set in its `[Desktop Entry]` group.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn set_desktop_hidden(text: &str, hidden: bool) -> String {
+    let value = if hidden { "true" } else { "false" };
+    let mut out = Vec::new();
+    let mut in_group = false;
+    let mut done = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if in_group && !done {
+                out.push(format!("Hidden={value}"));
+                done = true;
+            }
+            in_group = trimmed == "[Desktop Entry]";
+            out.push(line.to_string());
+            continue;
+        }
+        if in_group
+            && trimmed
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim() == "Hidden")
+        {
+            out.push(format!("Hidden={value}"));
+            done = true;
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !done {
+        if !text.contains("[Desktop Entry]") {
+            out.insert(0, "[Desktop Entry]".to_string());
+        }
+        // The group ran to the end of the file.
+        out.push(format!("Hidden={value}"));
+    }
+    let mut result = out.join("\n");
+    result.push('\n');
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_list_parses_and_suggests_by_os() {
+        assert!(toml::from_str::<KnownFile>(KNOWN).is_ok());
+        let bar = suggest("windows", &["Microsoft.XboxGamingOverlay_8wekyb3d8bbwe"]).unwrap();
+        assert_eq!(bar.name, "Xbox Game Bar");
+        assert_eq!(bar.risk, Risk::Safe);
+        assert_eq!(
+            suggest("windows", &["Microsoft.WindowsCalculator_8wekyb3d8bbwe"])
+                .unwrap()
+                .name,
+            "Calculator"
+        );
+        // Case-insensitive, and "all" entries apply everywhere.
+        assert_eq!(
+            suggest("macos", &["COM.SPOTIFY.WEBHELPER"]).unwrap().name,
+            "Spotify"
+        );
+        assert_eq!(suggest("linux", &["steam"]).unwrap().name, "Steam");
+        // OS-specific entries do not leak to other systems.
+        assert!(suggest("macos", &["Microsoft.XboxGamingOverlay_8wekyb3d8bbwe"]).is_none());
+        assert!(suggest("windows", &["some-random-tool"]).is_none());
+    }
+
+    #[test]
+    fn system_components_are_protected() {
+        assert!(is_protected(&["com.apple.Safari.SafeBrowsing"]));
+        assert!(is_protected(&["SecurityHealth"]));
+        assert!(is_protected(&["pipewire.service"]));
+        assert!(is_protected(&["org.gnome.SettingsDaemon.Power.desktop"]));
+        assert!(!is_protected(&["com.spotify.webhelper"]));
+    }
+
+    #[test]
+    fn executable_names_from_commands() {
+        assert_eq!(
+            exe_name(r#""C:\Program Files\Spotify\Spotify.exe" --autostart"#).as_deref(),
+            Some("spotify")
+        );
+        assert_eq!(
+            exe_name("/usr/bin/discord --start-minimized").as_deref(),
+            Some("discord")
+        );
+        assert_eq!(exe_name("steam").as_deref(), Some("steam"));
+        assert_eq!(exe_name("").as_deref(), None);
+    }
+
+    #[test]
+    fn parses_launchctl_output() {
+        let disabled = parse_launchctl_disabled(
+            "disabled services = {\n\t\"com.foo.agent\" => disabled\n\t\"com.bar.agent\" => enabled\n\t\"com.baz\" => true\n}\n",
+        );
+        assert_eq!(disabled.get("com.foo.agent"), Some(&true));
+        assert_eq!(disabled.get("com.bar.agent"), Some(&false));
+        assert_eq!(disabled.get("com.baz"), Some(&true));
+        let list =
+            parse_launchctl_list("PID\tStatus\tLabel\n123\t0\tcom.foo.agent\n-\t0\tcom.idle\n");
+        assert_eq!(list.get("com.foo.agent"), Some(&123));
+        assert!(!list.contains_key("com.idle"));
+    }
+
+    #[test]
+    fn startup_approved_flags() {
+        assert!(!startup_approved_disabled(&[2, 0, 0, 0]));
+        assert!(!startup_approved_disabled(&[6, 0]));
+        assert!(startup_approved_disabled(&[3, 0, 0, 0]));
+        assert!(startup_approved_disabled(&[7]));
+        assert!(!startup_approved_disabled(&[]));
+    }
+
+    #[test]
+    fn desktop_entries_parse_and_hide() {
+        let text = "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\nX-GNOME-Autostart-enabled=true\n\n[Desktop Action New]\nName=Other\n";
+        let entry = parse_desktop_entry(text);
+        assert_eq!(entry.name.as_deref(), Some("Discord"));
+        assert!(!entry.hidden && entry.gnome_enabled);
+        let hidden = set_desktop_hidden(text, true);
+        assert!(parse_desktop_entry(&hidden).hidden);
+        // The other group is untouched and Hidden lands in the right group.
+        assert!(hidden.contains("[Desktop Action New]\nName=Other"));
+        let shown = set_desktop_hidden(&hidden, false);
+        assert!(!parse_desktop_entry(&shown).hidden);
+        assert_eq!(shown.matches("Hidden=").count(), 1);
+        assert!(
+            !parse_desktop_entry(
+                "[Desktop Entry]
+X-GNOME-Autostart-enabled=false
+"
+            )
+            .gnome_enabled
+        );
+    }
+
+    #[test]
+    fn listing_does_not_panic() {
+        let items = list_startup_items();
+        for item in &items {
+            assert!(item.id.contains(':'), "{}", item.id);
+        }
+    }
+}

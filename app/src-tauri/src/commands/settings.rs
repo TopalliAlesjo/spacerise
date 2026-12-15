@@ -14,10 +14,12 @@ pub struct SettingsView {
     protected: Vec<PathBuf>,
     settings_file: Option<PathBuf>,
     log_file: Option<PathBuf>,
+    force_without_asking: bool,
 }
 
 fn view(settings: Settings) -> SettingsView {
     SettingsView {
+        force_without_asking: settings.force_without_asking,
         protected: settings.protected,
         settings_file: settings_path(),
         log_file: spacerise_core::clean::journal::Journal::default_location()
@@ -44,6 +46,15 @@ pub fn protect_folder(path: PathBuf) -> CmdResult<SettingsView> {
 pub fn unprotect_folder(path: PathBuf) -> CmdResult<SettingsView> {
     let mut settings = Settings::load().map_err(err)?;
     settings.unprotect(&path);
+    settings.save().map_err(err)?;
+    Ok(view(settings))
+}
+
+/// "Don't ask again" for Force (only ever skips the question when items go to the trash).
+#[tauri::command]
+pub fn set_force_without_asking(value: bool) -> CmdResult<SettingsView> {
+    let mut settings = Settings::load().map_err(err)?;
+    settings.force_without_asking = value;
     settings.save().map_err(err)?;
     Ok(view(settings))
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
+  import StartupList from "../components/StartupList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
   import { ui } from "../lib/app.svelte";
@@ -9,6 +10,8 @@
   let error = $state("");
   let showBackground = $state(false);
   let confirming = $state<api.AppMemory | null>(null);
+  let confirmAction = $state<"quit" | "stop">("quit");
+  let tab = $state<"apps" | "startup">("apps");
   let quitting = $state("");
   let message = $state("");
   let dialog = $state<HTMLDialogElement>();
@@ -42,16 +45,27 @@
     ui.os === "macos" ? "Activity Monitor" : ui.os === "windows" ? "Task Manager" : "your system monitor",
   );
 
+  function ask(app: api.AppMemory, action: "quit" | "stop") {
+    confirmAction = action;
+    confirming = app;
+  }
+
   async function quit() {
     const app = confirming;
     if (!app) return;
+    const action = confirmAction;
     dialog?.close();
     confirming = null;
     quitting = app.name;
     message = "";
     try {
-      await api.quitApplication(app);
-      message = `${app.name} was asked to quit. If it has unsaved work, check its window.`;
+      if (action === "stop") {
+        await api.stopApplication(app);
+        message = `${app.name} was stopped. If it starts again by itself, turn it off in Startup & background.`;
+      } else {
+        await api.quitApplication(app);
+        message = `${app.name} was asked to quit. If it has unsaved work, check its window.`;
+      }
       setTimeout(refresh, 1500);
     } catch (e) {
       message = api.errorMessage(e);
@@ -88,6 +102,14 @@
       </div>
     </div>
 
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>Running apps</button>
+      <button role="tab" aria-selected={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>Startup & background</button>
+    </div>
+
+    {#if tab === "startup"}
+      <StartupList />
+    {:else}
     <div class="toolbar">
       <h2>Apps using the most memory</h2>
       {#if ui.os === "macos"}
@@ -106,8 +128,12 @@
           <span class="procs muted">{app.pids.length > 1 ? `${app.pids.length} processes` : ""}</span>
           <span class="action">
             {#if app.canQuit}
-              <button class="btn small" disabled={quitting === app.name} onclick={() => (confirming = app)}>
+              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "quit")}>
                 {quitting === app.name ? "Quitting…" : "Quit"}
+              </button>
+            {:else if app.canStop}
+              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "stop")} title={app.note ?? ""}>
+                {quitting === app.name ? "Stopping…" : "Stop"}
               </button>
             {:else}
               <span class="muted small" title={app.note ?? ""}>{app.note}</span>
@@ -119,11 +145,12 @@
 
     <p class="muted small explain">
       <Icon name="shield" size={14} />
-      Spacerise never force-quits and never touches system processes: apps are asked to quit, exactly like
-      choosing Quit in their menu, so they can ask you to save. "RAM cleaner" tricks are left out on purpose:
+      Spacerise never touches system processes. Apps are asked to quit, exactly like choosing Quit in their menu,
+      so they can ask you to save; background processes are asked to stop. "RAM cleaner" tricks are left out on purpose:
       your system uses free memory as a cache and manages it better than any purge.
-      {#if !report.quitSupported}To quit an app on this system, use the app itself or {monitorName}.{/if}
+      {#if !report.quitSupported}Here apps are stopped with a normal end signal: save your work first, or quit them from the app or {monitorName}.{/if}
     </p>
+    {/if}
   {:else if !error}
     <p class="muted">Reading memory…</p>
   {/if}
@@ -132,14 +159,20 @@
 {#if confirming}
   <dialog bind:this={dialog} onclose={() => (confirming = null)} aria-labelledby="quit-title">
     <div class="sheet">
-      <h2 id="quit-title">Quit {confirming.name}?</h2>
+      <h2 id="quit-title">{confirmAction === "stop" ? "Stop" : "Quit"} {confirming.name}?</h2>
       <p class="muted">
-        {confirming.name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask
-        you first. This frees about <strong>{formatBytes(confirming.memory)}</strong>.
+        {#if confirmAction === "stop"}
+          {confirming.name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it
+          off in Startup & background to stop it for good.
+        {:else}
+          {confirming.name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask
+          you first.
+        {/if}
+        This frees about <strong>{formatBytes(confirming.memory)}</strong>.
       </p>
       <div class="actions">
         <button class="btn" onclick={() => dialog?.close()}>Cancel</button>
-        <button class="btn primary" onclick={quit}>Quit {confirming.name}</button>
+        <button class="btn primary" onclick={quit}>{confirmAction === "stop" ? "Stop" : "Quit"} {confirming.name}</button>
       </div>
     </div>
   </dialog>
@@ -187,6 +220,31 @@
 
   .sub strong {
     color: var(--text);
+  }
+
+  .tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    width: fit-content;
+    margin-top: 4px;
+  }
+
+  .tabs button {
+    border: 0;
+    background: transparent;
+    padding: 5px 14px;
+    border-radius: 7px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .tabs button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
   }
 
   .toolbar {

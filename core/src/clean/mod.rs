@@ -58,6 +58,10 @@ impl PlanEntry {
             Target::Provider(_) => None,
         }
     }
+    /// Whether soft protections were overridden for this entry ("Force").
+    pub fn is_forced(&self) -> bool {
+        matches!(&self.target, Target::Path(approved) if approved.forced())
+    }
     /// Whether this entry bypasses the trash whatever the mode.
     pub fn is_permanent(&self) -> bool {
         matches!(self.target, Target::Provider(_))
@@ -76,6 +80,11 @@ pub struct Refused {
     pub reason: Refusal,
     /// Reason as text.
     pub message: String,
+    /// Whether "Force" can clean it anyway (see [`Refusal::overridable`]).
+    pub overridable: bool,
+    /// The item, kept so the plan can be forced later.
+    #[serde(skip)]
+    item: Option<Item>,
 }
 
 /// The exact list of what a clean will touch. Only built by [`CleanPlan::build`].
@@ -83,6 +92,7 @@ pub struct Refused {
 pub struct CleanPlan {
     entries: Vec<PlanEntry>,
     refused: Vec<Refused>,
+    origin: Origin,
 }
 
 /// Serializable summary of a plan for previews.
@@ -107,6 +117,8 @@ pub struct PlanSummary {
 pub struct PlanEntryView {
     /// Position in the plan.
     pub index: usize,
+    /// Added with "Force".
+    pub forced: bool,
     /// The item.
     #[serde(flatten)]
     pub item: Item,
@@ -148,7 +160,9 @@ impl CleanPlan {
                             label: item.label.clone(),
                             path: Some(path.clone()),
                             message: reason.to_string(),
+                            overridable: reason.overridable(),
                             reason,
+                            item: Some(item),
                         }),
                     }
                 }
@@ -166,7 +180,52 @@ impl CleanPlan {
             }
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.item.size));
-        CleanPlan { entries, refused }
+        CleanPlan {
+            entries,
+            refused,
+            origin,
+        }
+    }
+
+    /// "Force": moves every refused item whose protection is soft into the plan. Hard
+    /// protections still apply, and each forced item is checked again right before it is
+    /// cleaned. Returns how many items were added.
+    pub fn force(&mut self, guard: &SafetyGuard) -> usize {
+        let mut added = 0;
+        let mut still_refused = Vec::new();
+        for refused in std::mem::take(&mut self.refused) {
+            let candidate = refused
+                .item
+                .as_ref()
+                .filter(|_| refused.overridable)
+                .and_then(|item| {
+                    let Action::Delete { path, fingerprint } = &item.action else {
+                        return None;
+                    };
+                    Some(guard.approve_with(path, Some(fingerprint), self.origin, true))
+                });
+            match candidate {
+                Some(Ok(approved)) => {
+                    if let Some(item) = refused.item {
+                        self.entries.push(PlanEntry {
+                            item,
+                            target: Target::Path(approved),
+                        });
+                        added += 1;
+                    }
+                }
+                Some(Err(reason)) => still_refused.push(Refused {
+                    message: reason.to_string(),
+                    overridable: reason.overridable(),
+                    reason,
+                    ..refused
+                }),
+                None => still_refused.push(refused),
+            }
+        }
+        self.refused = still_refused;
+        self.entries.sort_by_key(|e| std::cmp::Reverse(e.item.size));
+        added
     }
 
     /// Approved entries, largest first.
@@ -200,6 +259,7 @@ impl CleanPlan {
                 .enumerate()
                 .map(|(index, e)| PlanEntryView {
                     index,
+                    forced: e.is_forced(),
                     item: e.item.clone(),
                 })
                 .collect(),
@@ -437,10 +497,11 @@ fn clean_entry(entry: &PlanEntry, options: CleanOptions, guard: &SafetyGuard) ->
                 };
             }
             // Second check, immediately before touching the file system.
-            let fresh = match guard.approve(
+            let fresh = match guard.approve_with(
                 approved.path(),
                 Some(&approved.fingerprint()),
                 approved.origin(),
+                approved.forced(),
             ) {
                 Ok(fresh) => fresh,
                 Err(reason) => {

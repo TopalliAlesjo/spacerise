@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 use serde::Serialize;
 
-pub use tree::{Node, NodeId, NodeKind, NodeView, ScanStats, ScanTree};
+pub use tree::{Node, NodeId, NodeKind, NodeView, ScanStats, ScanTree, SearchHits};
 
 use crate::{Error, Result};
 use platform::meta_info;

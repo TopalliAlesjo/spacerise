@@ -255,6 +255,9 @@ pub fn exe_name(command: &str) -> Option<String> {
     // Quoted path: "C:\Program Files\App\app.exe" --flag
     let path = if let Some(rest) = command.strip_prefix('"') {
         rest.split('"').next().unwrap_or(rest)
+    } else if let Some(end) = unquoted_exe_end(command) {
+        // Windows also accepts unquoted paths with spaces: C:\Program Files\App\app.exe -s
+        &command[..end]
     } else {
         command.split_whitespace().next().unwrap_or(command)
     };
@@ -263,20 +266,47 @@ pub fn exe_name(command: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// End of an unquoted absolute Windows path to an `.exe` that may contain spaces.
+fn unquoted_exe_end(command: &str) -> Option<usize> {
+    let first = command.split_whitespace().next()?;
+    let absolute = command.as_bytes().get(1) == Some(&b':') || command.starts_with(['\\', '%']);
+    if !absolute || first.to_ascii_lowercase().ends_with(".exe") {
+        return None;
+    }
+    // ASCII lower-casing keeps byte offsets valid.
+    command.to_ascii_lowercase().find(".exe").map(|i| i + 4)
+}
+
 /// Running processes by lowercase executable name (without `.exe`): pids and memory.
+///
+/// Only the current user's processes are listed, never system ones or Spacerise itself, so
+/// "Stop now" can only reach what this user started.
 fn process_index() -> HashMap<String, (Vec<u32>, u64)> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
     let kind = ProcessRefreshKind::nothing()
         .with_memory()
         .with_exe(UpdateKind::OnlyIfNotSet)
+        .with_user(UpdateKind::OnlyIfNotSet)
         .without_tasks();
     let Ok(mut sys) = System::new_with_specifics(RefreshKind::nothing().with_processes(kind))
     else {
         return HashMap::new();
     };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    let me = sysinfo::get_current_pid()
+        .ok()
+        .and_then(|pid| sys.process(pid))
+        .and_then(|p| p.user_id().cloned());
+    let lineage = crate::memory::own_lineage(&sys);
     let mut index: HashMap<String, (Vec<u32>, u64)> = HashMap::new();
     for (pid, process) in sys.processes() {
+        let owned = matches!((&me, process.user_id()), (Some(me), Some(owner)) if me == owner);
+        if !owned
+            || lineage.contains(pid)
+            || crate::memory::is_protected(&process.name().to_string_lossy())
+        {
+            continue;
+        }
         let name = process
             .exe()
             .and_then(|e| e.file_name())
@@ -602,6 +632,14 @@ mod tests {
             Some("discord")
         );
         assert_eq!(exe_name("steam").as_deref(), Some("steam"));
+        // Unquoted paths with spaces, which Windows accepts.
+        assert_eq!(
+            exe_name(r"C:\Program Files\Foo App\foo.exe /min").as_deref(),
+            Some("foo")
+        );
+        assert_eq!(exe_name(r"C:\Tools\bar.EXE -q").as_deref(), Some("bar"));
+        // Not an absolute path: the first word is the program.
+        assert_eq!(exe_name("cmd /c start foo.exe").as_deref(), Some("cmd"));
         assert_eq!(exe_name("").as_deref(), None);
     }
 

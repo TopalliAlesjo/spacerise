@@ -121,6 +121,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let scanned = false;
 let protectedFolders = ["/Users/demo/Pictures/Archive"];
 let forceWithoutAsking = false;
+let keepScanHistory = true;
+let scans = 0;
 const startup = [
   { id: "background:Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", name: "Xbox Game Bar", kind: "background-app", command: "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", enabled: true, canChange: true, note: null as string | null, running: true, memory: 182e6, pids: [4012], suggestion: { risk: "safe", name: "Xbox Game Bar", reason: "Game overlay for recording and chat. Not needed unless you record or stream games." } as { risk: string; name: string; reason: string } | null },
   { id: "background:Microsoft.WindowsCalculator_8wekyb3d8bbwe", name: "Calculator", kind: "background-app", command: "Microsoft.WindowsCalculator_8wekyb3d8bbwe", enabled: true, canChange: true, note: null, running: true, memory: 41e6, pids: [5120], suggestion: { risk: "safe", name: "Calculator", reason: "Works the same when you open it; it does not need to run in the background." } },
@@ -133,12 +135,33 @@ function settingsView() {
   return {
     protected: [...protectedFolders],
     forceWithoutAsking,
+    keepScanHistory,
     settingsFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/settings.json",
     logFile: "/Users/demo/Library/Application Support/dev.spacerise.Spacerise/clean-log.jsonl",
   };
 }
+/** From the second scan on, pretend an earlier scan of 5 days ago exists. */
+function changes() {
+  if (scans < 2 || !keepScanHistory) return null;
+  const now = nodes[root].size;
+  return {
+    since: Math.floor(Date.now() / 1000) - 5 * 86_400,
+    before: now - 9.1e9,
+    after: now,
+    grew: [
+      { path: "/Users/demo/Movies/Movies-sub0", before: 1.2e9, after: 6.9e9 },
+      { path: "/Users/demo/Library/Library-sub2/Library-sub2-sub1", before: 0.3e9, after: 2.6e9 },
+      { path: "/Users/demo/Downloads", before: 2.1e9, after: 3.4e9 },
+    ],
+    shrank: [{ path: "/Users/demo/Projects/Projects-sub1", before: 1.9e9, after: 0.4e9 }],
+    threshold: 6.6e6,
+    unreadableBefore: 140,
+    unreadableAfter: 3,
+  };
+}
+
 function summary() {
-  return { root: view(root), rootPath: nodes[root].name, stats: { files: files(root), dirs: 120, errors: 3, cloudOnly: 6, durationMs: 1200 }, permissionDenied: 3 };
+  return { root: view(root), rootPath: nodes[root].name, stats: { files: files(root), dirs: 120, errors: 3, cloudOnly: 6, durationMs: 1200 }, permissionDenied: 3, changes: changes() };
 }
 
 type Args = Record<string, unknown>;
@@ -164,6 +187,7 @@ export const handlers: Record<string, Handler> = {
       channel?.onmessage?.({ files: step * 4_000, dirs: step * 300, bytes: step * 2.4e9, errors: 0, elapsedMs: step * 150, current });
     }
     scanned = true;
+    scans += 1;
     return summary();
   },
   list_children: (args) => {
@@ -185,6 +209,18 @@ export const handlers: Record<string, Handler> = {
     };
   },
   node_path: (args) => path(args.id as number),
+  search_scan: (args) => {
+    const query = String(args.query).trim().toLowerCase();
+    const limit = args.limit as number;
+    const wildcard = /[*?]/.test(query);
+    const pattern = new RegExp(`^${query.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+    const hits = nodes
+      .filter((n) => n.id !== root && (wildcard ? pattern.test(n.name) : n.name.toLowerCase().includes(query)))
+      .filter((n) => { let c: number | null = n.id; while (c !== null && c !== root) { const p: number | null = nodes[c].parent; if (p === null || !nodes[p].children.includes(c)) return false; c = p; } return true; })
+      .sort((a, b) => b.size - a.size);
+    return { results: hits.slice(0, limit).map((n) => ({ ...view(n.id), parent: n.parent, path: path(n.id) })), total: hits.length };
+  },
+  find_node: (args) => nodes.find((n) => path(n.id) === args.path)?.id ?? null,
   treemap: (args) => treemap(args.id as number, args.depth as number),
   preview_clean: async (args) => {
     await sleep(200);
@@ -238,6 +274,14 @@ export const handlers: Record<string, Handler> = {
     quitSupported: true,
   }),
   get_settings: () => settingsView(),
+  set_keep_scan_history: (args) => {
+    keepScanHistory = Boolean(args.value);
+    return settingsView();
+  },
+  forget_scan_history: () => {
+    scans = Math.min(scans, 1);
+    return null;
+  },
   set_force_without_asking: (args) => {
     forceWithoutAsking = args.value as boolean;
     return settingsView();
@@ -373,6 +417,10 @@ function mockAnalysis() {
     ]),
     finding({ id: "macos.npm-cache", name: "npm cache", description: "Packages downloaded by npm.", category: "package-cache", risk: "safe" }, [
       item("/Users/demo/.npm/_cacache", 290e6, "safe", "macos.npm-cache", "package-cache"),
+    ]),
+    finding({ id: "macos.downloaded-installers", name: "Installers in Downloads", description: "Disk images and installer packages (.dmg, .pkg, .xip) downloaded more than 14 days ago.", category: "downloads", risk: "review", note: "Keep installers of apps you cannot download again." }, [
+      item("/Users/demo/Downloads/Xcode_16.xip", 3.1e9, "review", "macos.downloaded-installers", "downloads"),
+      item("/Users/demo/Downloads/Firefox 131.0.dmg", 140e6, "review", "macos.downloaded-installers", "downloads"),
     ]),
     finding({ id: "common.docker", name: "Docker unused data", description: "Unused images, containers, volumes and build cache.", category: "docker", risk: "review", note: "Docker deletes these permanently." }, [
       { ...item("Unused images (12 total)", 4.2e9, "review", "common.docker", "docker"), action: { type: "provider", op: "docker-images" }, permanent: true },

@@ -465,6 +465,22 @@ impl SafetyGuard {
         self.approve_with(path, expected, origin, false)
     }
 
+    /// Checks an approved path again right before it is cleaned. Forced items keep their
+    /// other soft overrides, but must not have changed since they were forced: "Force"
+    /// accepts what the user saw then, not whatever is there later.
+    pub fn recheck(&self, approved: &Approved) -> Result<Approved, Refusal> {
+        let fresh = self.approve_with(
+            approved.path(),
+            Some(&approved.fingerprint()),
+            approved.origin(),
+            approved.forced(),
+        )?;
+        if approved.forced() && !same_fingerprint(&approved.fingerprint(), &fresh.fingerprint()) {
+            return Err(Refusal::Changed);
+        }
+        Ok(fresh)
+    }
+
     /// Like [`SafetyGuard::approve`], but with `force` the soft protections are skipped
     /// (see [`Refusal::overridable`]). Hard protections always apply.
     pub fn approve_with(

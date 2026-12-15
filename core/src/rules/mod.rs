@@ -31,18 +31,21 @@ pub enum Category {
     Docker,
     /// Old logs and crash reports.
     Logs,
+    /// Installers and disk images left in the Downloads folder.
+    Downloads,
     /// Files already in the trash / recycle bin.
     Trash,
 }
 
 impl Category {
     /// Every category, in display order.
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 7] = [
         Category::SystemCache,
         Category::DevArtifacts,
         Category::PackageCache,
         Category::Docker,
         Category::Logs,
+        Category::Downloads,
         Category::Trash,
     ];
 
@@ -54,6 +57,7 @@ impl Category {
             Category::PackageCache => "Package manager caches",
             Category::Docker => "Docker",
             Category::Logs => "Logs & crash reports",
+            Category::Downloads => "Old downloads",
             Category::Trash => "Trash",
         }
     }
@@ -66,6 +70,7 @@ impl Category {
             Category::PackageCache => "package-cache",
             Category::Docker => "docker",
             Category::Logs => "logs",
+            Category::Downloads => "downloads",
             Category::Trash => "trash",
         }
     }
@@ -186,6 +191,7 @@ pub const VARIABLES: &[&str] = &[
     "data_local",
     "temp",
     "library",
+    "downloads",
     "localappdata",
     "appdata",
     "state",
@@ -415,6 +421,9 @@ impl PathVars {
                 vars.set("localappdata", base.data_local_dir());
                 vars.set("appdata", base.data_dir());
             }
+        }
+        if let Some(downloads) = crate::paths::downloads_dir() {
+            vars.set("downloads", &downloads);
         }
         vars.set("temp", &std::env::temp_dir());
         vars

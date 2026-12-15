@@ -13,6 +13,24 @@ export function formatBytes(bytes: number): string {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${UNITS[unit]}`;
 }
 
+/** A size change with its sign: "+1.2 GB", "−300 MB". */
+export function formatSignedBytes(delta: number): string {
+  return `${delta < 0 ? "−" : "+"}${formatBytes(Math.abs(delta))}`;
+}
+
+/** How long ago a Unix time was: "3 hours ago", "5 days ago", or the date when older. */
+export function formatAgo(secs: number, now = Date.now() / 1000): string {
+  const s = Math.max(0, now - secs);
+  if (s < 3600) return "less than an hour ago";
+  if (s < 86_400) {
+    const h = Math.floor(s / 3600);
+    return `${h} hour${h === 1 ? "" : "s"} ago`;
+  }
+  const d = Math.floor(s / 86_400);
+  if (d < 30) return d === 1 ? "yesterday" : `${d} days ago`;
+  return `on ${formatDate(secs)}`;
+}
+
 export function formatCount(n: number): string {
   return n.toLocaleString("en-US");
 }

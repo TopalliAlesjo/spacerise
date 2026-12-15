@@ -10,8 +10,12 @@ use spacerise_core::scan::{
 };
 
 use spacerise_core::finders::types::{TypeTotal, type_summary};
+use spacerise_core::settings::Settings;
+use spacerise_core::snapshot::{self, Change, Changes};
 
-use crate::output::{StatusLine, bar, count, format_bytes, middle_ellipsis, percent, short_path};
+use crate::output::{
+    StatusLine, bar, count, date_time, format_bytes, middle_ellipsis, percent, short_path,
+};
 
 #[derive(Debug, Args)]
 pub struct ScanArgs {
@@ -38,6 +42,15 @@ pub struct ScanArgs {
     /// Also show what kinds of files fill the folder (videos, images, archives, ...).
     #[arg(long)]
     pub types: bool,
+
+    /// List files and folders whose name contains this text instead of the folder tree.
+    /// `*` and `?` match the whole name, for example `--find '*.mp4'`.
+    #[arg(short, long, value_name = "NAME")]
+    pub find: Option<String>,
+
+    /// Do not record this scan to show what changed next time (and do not compare).
+    #[arg(long)]
+    pub no_history: bool,
 }
 
 #[derive(Serialize)]
@@ -68,6 +81,46 @@ struct JsonReport<'a> {
     issues: &'a [ScanIssue],
     #[serde(skip_serializing_if = "Option::is_none")]
     types: Option<Vec<TypeTotal>>,
+    /// What changed since an earlier scan of the same folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changes: Option<Changes>,
+    /// With `--find`: matches, largest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matches: Option<Matches>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Matches {
+    query: String,
+    total: usize,
+    entries: Vec<JsonMatch>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonMatch {
+    #[serde(flatten)]
+    view: NodeView,
+    path: PathBuf,
+}
+
+fn find_matches(tree: &ScanTree, query: &str, top: usize) -> Matches {
+    let hits = tree.search(query, top);
+    Matches {
+        query: query.to_string(),
+        total: hits.total,
+        entries: hits
+            .ids
+            .iter()
+            .filter_map(|id| {
+                Some(JsonMatch {
+                    view: tree.view(*id)?,
+                    path: tree.path(*id),
+                })
+            })
+            .collect(),
+    }
 }
 
 pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
@@ -95,6 +148,17 @@ pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
     status.clear();
     let tree = tree.with_context(|| format!("could not scan {}", root.display()))?;
 
+    let keep_history = !args.no_history && Settings::load().map_or(true, |s| s.keep_scan_history);
+    let changes = if keep_history {
+        snapshot::record_scan(&tree, unix_now())
+    } else {
+        None
+    };
+    let matches = args
+        .find
+        .as_deref()
+        .map(|q| find_matches(&tree, q, args.top));
+
     if json {
         let report = JsonReport {
             root: tree.root_path().to_path_buf(),
@@ -102,12 +166,98 @@ pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
             tree: json_node(&tree, NodeId::ROOT, args.depth, args.top),
             issues: &tree.issues()[..tree.issues().len().min(100)],
             types: args.types.then(|| type_summary(&tree, NodeId::ROOT)),
+            changes,
+            matches,
         };
         println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if let Some(matches) = matches {
+        print_matches(&tree, &matches);
     } else {
         print_human(&tree, args);
+        if let Some(changes) = &changes {
+            print_changes(changes);
+        }
     }
     Ok(())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn print_matches(tree: &ScanTree, matches: &Matches) {
+    if matches.total == 0 {
+        println!(
+            "Nothing named like {:?} in {}.",
+            matches.query,
+            tree.root_path().display()
+        );
+        return;
+    }
+    let total: u64 = matches.entries.iter().map(|m| m.view.size).sum();
+    for m in &matches.entries {
+        let mut path = short_path(&m.path.display().to_string());
+        if m.view.kind == spacerise_core::scan::NodeKind::Dir {
+            path.push(std::path::MAIN_SEPARATOR);
+        }
+        println!("{:>9}  {path}", format_bytes(m.view.size));
+    }
+    println!();
+    if matches.total > matches.entries.len() {
+        println!(
+            "{} matches; the {} largest are listed ({}). Use --top to see more.",
+            count(matches.total as u64),
+            matches.entries.len(),
+            format_bytes(total)
+        );
+    } else {
+        println!(
+            "{} matches, {} in total.",
+            count(matches.total as u64),
+            format_bytes(total)
+        );
+    }
+}
+
+fn signed_bytes(delta: i64) -> String {
+    let sign = if delta < 0 { '-' } else { '+' };
+    format!("{sign}{}", format_bytes(delta.unsigned_abs()))
+}
+
+fn print_changes(changes: &Changes) {
+    let delta = i128::from(changes.after) - i128::from(changes.before);
+    println!();
+    let total = if delta.unsigned_abs() < 1 << 20 {
+        "about the same size".to_string()
+    } else {
+        format!(
+            "{} ({} → {})",
+            signed_bytes(i64::try_from(delta).unwrap_or(0)),
+            format_bytes(changes.before),
+            format_bytes(changes.after)
+        )
+    };
+    println!("Since the scan of {}: {total}", date_time(changes.since));
+    let line = |c: &Change| {
+        println!(
+            "  {:>10}  {}",
+            signed_bytes(c.delta()),
+            short_path(&c.path.display().to_string())
+        );
+    };
+    if !changes.grew.is_empty() {
+        println!("Grew:");
+        changes.grew.iter().take(8).for_each(line);
+    }
+    if !changes.shrank.is_empty() {
+        println!("Shrank:");
+        changes.shrank.iter().take(8).for_each(line);
+    }
+    if changes.grew.is_empty() && changes.shrank.is_empty() {
+        println!("  No folder changed by much.");
+    }
 }
 
 fn json_node(tree: &ScanTree, id: NodeId, depth: usize, top: usize) -> JsonNode {

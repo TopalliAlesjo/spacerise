@@ -3,7 +3,7 @@
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
   import { shortPath } from "../lib/format";
-  import { revealLabel, ui } from "../lib/app.svelte";
+  import { revealLabel, scanState, ui } from "../lib/app.svelte";
 
   let settings = $state<api.SettingsView | null>(null);
   let error = $state("");
@@ -29,6 +29,28 @@
   async function setAsk(ask: boolean) {
     try {
       settings = await api.setForceWithoutAsking(!ask);
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+
+  let forgotten = $state(false);
+
+  async function setHistory(keep: boolean) {
+    try {
+      settings = await api.setKeepScanHistory(keep);
+      forgotten = false;
+      if (!keep && scanState.summary) scanState.summary.changes = null;
+    } catch (e) {
+      error = api.errorMessage(e);
+    }
+  }
+
+  async function forget() {
+    try {
+      await api.forgetScanHistory();
+      forgotten = true;
+      if (scanState.summary) scanState.summary.changes = null;
     } catch (e) {
       error = api.errorMessage(e);
     }
@@ -93,6 +115,25 @@
     </section>
   {/if}
 
+  {#if settings}
+    <section class="card block">
+      <h2>Scan history</h2>
+      <label class="toggle">
+        <input type="checkbox" checked={settings.keepScanHistory} onchange={(e) => setHistory(e.currentTarget.checked)} />
+        <span>
+          Show what changed since the previous scan
+          <span class="muted">— after each scan, keeps the paths and sizes of the larger folders (nothing about files), on this computer only.</span>
+        </span>
+      </label>
+      {#if settings.keepScanHistory}
+        <div class="row-inline">
+          <button class="btn small" onclick={forget} disabled={forgotten}>Forget scan history</button>
+          {#if forgotten}<span class="muted" role="status">Done. The next scan starts a new history.</span>{/if}
+        </div>
+      {/if}
+    </section>
+  {/if}
+
   <section class="card block">
     <h2>Privacy</h2>
     <p class="muted">
@@ -127,6 +168,12 @@
     flex-direction: column;
     gap: 14px;
     max-width: 900px;
+  }
+
+  .row-inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
 
   .block {

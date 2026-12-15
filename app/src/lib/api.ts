@@ -66,6 +66,37 @@ export interface ScanSummary {
   rootPath: string;
   stats: ScanStats;
   permissionDenied: number;
+  /** What changed since an earlier scan of the same folder, if there was one. */
+  changes: ScanChanges | null;
+}
+
+export interface FolderChange {
+  path: string;
+  before: number;
+  after: number;
+}
+
+export interface ScanChanges {
+  /** Unix seconds of the earlier scan. */
+  since: number;
+  before: number;
+  after: number;
+  grew: FolderChange[];
+  shrank: FolderChange[];
+  /** Folders under this size were not recorded: a size of 0 means "under this". */
+  threshold: number;
+  unreadableBefore: number;
+  unreadableAfter: number;
+}
+
+export interface SearchResult extends NodeView {
+  parent: number | null;
+  path: string;
+}
+
+export interface SearchResults {
+  results: SearchResult[];
+  total: number;
 }
 
 export interface Listing {
@@ -95,6 +126,9 @@ export const currentScan = () => invoke<ScanSummary | null>("current_scan");
 export const listChildren = (id: number, limit = 300) =>
   invoke<Listing>("list_children", { id, limit });
 export const nodePath = (id: number) => invoke<string>("node_path", { id });
+export const searchScan = (query: string, limit = 200) =>
+  invoke<SearchResults>("search_scan", { query, limit });
+export const findNode = (path: string) => invoke<number | null>("find_node", { path });
 export const treemap = (id: number, depth = 2, maxChildren = 120) =>
   invoke<TreemapNode>("treemap", { id, depth, maxChildren });
 
@@ -123,6 +157,7 @@ export type Category =
   | "package-cache"
   | "docker"
   | "logs"
+  | "downloads"
   | "trash";
 export type Risk = "safe" | "review" | "caution";
 
@@ -132,6 +167,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   "package-cache": "Package manager caches",
   docker: "Docker",
   logs: "Logs & crash reports",
+  downloads: "Old downloads",
   trash: "Trash",
 };
 
@@ -376,6 +412,7 @@ export const quitApplication = (app: AppMemory) =>
 export interface SettingsView {
   protected: string[];
   forceWithoutAsking: boolean;
+  keepScanHistory: boolean;
   settingsFile: string | null;
   logFile: string | null;
 }
@@ -385,6 +422,9 @@ export const protectFolder = (path: string) => invoke<SettingsView>("protect_fol
 export const setForceWithoutAsking = (value: boolean) =>
   invoke<SettingsView>("set_force_without_asking", { value });
 export const unprotectFolder = (path: string) => invoke<SettingsView>("unprotect_folder", { path });
+export const setKeepScanHistory = (value: boolean) =>
+  invoke<SettingsView>("set_keep_scan_history", { value });
+export const forgetScanHistory = () => invoke<void>("forget_scan_history");
 
 // ── Startup & background ──────────────────────────────────────────────────────
 

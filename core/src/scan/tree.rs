@@ -137,6 +137,25 @@ impl Names {
     fn equals(&self, offset: u32, len: u32, other: &OsStr) -> bool {
         self.slice(offset, len) == &*Self::units(other)
     }
+
+    /// Whether the name contains `needle` (already folded with [`fold`]), ignoring the case
+    /// of ASCII letters.
+    fn contains_folded(&self, offset: u32, len: u32, needle: &[NameUnit]) -> bool {
+        let hay = self.slice(offset, len);
+        needle.is_empty()
+            || hay
+                .windows(needle.len())
+                .any(|w| w.iter().zip(needle).all(|(a, b)| fold(*a) == *b))
+    }
+}
+
+/// Lower-cases an ASCII letter stored as a name unit; other units are left as they are.
+fn fold(unit: NameUnit) -> NameUnit {
+    if (NameUnit::from(b'A')..=NameUnit::from(b'Z')).contains(&unit) {
+        unit + 32
+    } else {
+        unit
+    }
 }
 
 /// A file or directory in the tree (64 bytes; its name lives in the tree's name buffer).
@@ -385,6 +404,48 @@ impl ScanTree {
         Some(current)
     }
 
+    /// Finds nodes by name, largest first, keeping at most `limit`.
+    ///
+    /// A plain query matches names that contain it, ignoring the case of ASCII letters.
+    /// A query with `*` or `?` must match the whole name (`*.mp4`, `IMG_????.HEIC`), with the
+    /// file system's usual case rule. The root and removed items are never returned.
+    pub fn search(&self, query: &str, limit: usize) -> SearchHits {
+        let query = query.trim();
+        if query.is_empty() {
+            return SearchHits::default();
+        }
+        let wildcard = crate::rules::glob::has_wildcard(query);
+        let needle: Vec<NameUnit> = Names::units(OsStr::new(query))
+            .iter()
+            .map(|u| fold(*u))
+            .collect();
+        let mut hits: Vec<NodeId> = self
+            .ids()
+            .skip(1)
+            .filter(|id| {
+                let node = &self.nodes[id.index()];
+                if wildcard {
+                    crate::rules::glob::matches(query, &self.name(*id).to_string_lossy())
+                } else {
+                    self.names
+                        .contains_folded(node.name_offset, node.name_len, &needle)
+                }
+            })
+            .filter(|id| !self.is_removed(*id))
+            .collect();
+        let total = hits.len();
+        let by_size = |a: &NodeId, b: &NodeId| {
+            let (na, nb) = (&self.nodes[a.index()], &self.nodes[b.index()]);
+            nb.size.cmp(&na.size).then_with(|| a.cmp(b))
+        };
+        if hits.len() > limit && limit > 0 {
+            hits.select_nth_unstable_by(limit - 1, by_size);
+        }
+        hits.truncate(limit);
+        hits.sort_by(by_size);
+        SearchHits { ids: hits, total }
+    }
+
     /// Whether a node (or one of its folders) was removed with [`ScanTree::remove_path`].
     pub fn is_removed(&self, id: NodeId) -> bool {
         let mut current = Some(id);
@@ -465,6 +526,15 @@ impl ScanTree {
             has_children: node.first_child != NodeId::NONE,
         })
     }
+}
+
+/// Result of [`ScanTree::search`].
+#[derive(Debug, Clone, Default)]
+pub struct SearchHits {
+    /// Matching nodes, largest first.
+    pub ids: Vec<NodeId>,
+    /// Number of matches before `limit` was applied.
+    pub total: usize,
 }
 
 /// Iterator over the children of a node.
@@ -661,6 +731,33 @@ mod tests {
         // Unknown paths and the root are left alone.
         assert!(!tree.remove_path(Path::new("/r/missing")));
         assert!(!tree.remove_path(Path::new("/r")));
+    }
+
+    #[test]
+    fn search_finds_names_largest_first() {
+        let mut tree = sample();
+        let names = |hits: SearchHits| -> Vec<String> {
+            hits.ids.iter().map(|id| tree_name(&tree, *id)).collect()
+        };
+        fn tree_name(tree: &ScanTree, id: NodeId) -> String {
+            tree.name(id).to_string_lossy().into_owned()
+        }
+        // Substring, ignoring ASCII case; the root never matches.
+        assert_eq!(names(tree.search("BIN", 10)), ["big.bin", "mid.bin"]);
+        assert_eq!(tree.search(".", 10).total, 3);
+        assert_eq!(tree.search("r", 10).total, 0);
+        // Limit keeps the largest, total counts all.
+        let hits = tree.search(".", 1);
+        assert_eq!((hits.ids.len(), hits.total), (1, 3));
+        assert_eq!(names(hits), ["big.bin"]);
+        // Wildcards match the whole name.
+        assert_eq!(names(tree.search("*.txt", 10)), ["small.txt"]);
+        assert_eq!(tree.search("*.tx", 10).total, 0);
+        assert_eq!(names(tree.search("?id.*", 10)), ["mid.bin"]);
+        // Blank queries find nothing; removed items disappear.
+        assert_eq!(tree.search("  ", 10).total, 0);
+        tree.remove_path(Path::new("/r/a"));
+        assert_eq!(tree.search("bin", 10).total, 0);
     }
 
     #[test]

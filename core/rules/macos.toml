@@ -1,5 +1,6 @@
 # Rules for macOS. Variables: {home}, {library} (= ~/Library), {cache} (= ~/Library/Caches),
-# {data} (= ~/Library/Application Support), {temp} (your per-user temporary folder).
+# {data} (= ~/Library/Application Support), {downloads} (your Downloads folder),
+# {temp} (your per-user temporary folder).
 
 # ── System & app caches ───────────────────────────────────────────────────────
 
@@ -171,3 +172,15 @@ category = "logs"
 risk = "safe"
 paths = ["{library}/Logs/DiagnosticReports/*"]
 min_age_days = 7
+
+# ── Old downloads ─────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.downloaded-installers"
+name = "Installers in Downloads"
+description = "Disk images and installer packages (.dmg, .pkg, .xip) downloaded more than 14 days ago. Once an app is installed, its installer is no longer needed."
+category = "downloads"
+risk = "review"
+paths = ["{downloads}/*.dmg", "{downloads}/*.pkg", "{downloads}/*.mpkg", "{downloads}/*.xip"]
+min_age_days = 14
+note = "Keep installers of apps you cannot download again."

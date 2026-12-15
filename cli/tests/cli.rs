@@ -6,9 +6,14 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// Runs the binary with its own data and config folders, so tests never touch the user's.
 fn spacerise(args: &[&str]) -> Output {
+    static DIRS: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dirs = DIRS.get_or_init(|| tempfile::tempdir().unwrap());
     Command::new(env!("CARGO_BIN_EXE_spacerise"))
         .args(args)
+        .env("SPACERISE_DATA_DIR", dirs.path().join("data"))
+        .env("SPACERISE_CONFIG_DIR", dirs.path().join("config"))
         .output()
         .expect("binary runs")
 }
@@ -61,6 +66,54 @@ fn scan_json_is_valid_and_complete() {
     let first = &value["tree"]["children"][0];
     assert_eq!(first["name"], "big");
     assert_eq!(first["children"][0]["name"], "movie.bin");
+}
+
+#[test]
+fn scan_find_lists_matches_largest_first() {
+    let dir = fixture();
+    write(&dir.path().join("small/Movie-copy.bin"), 10_000);
+    let out = spacerise(&["scan", dir.path().to_str().unwrap(), "--find", "MOVIE"]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let big = text.find("movie.bin").expect("movie listed");
+    let copy = text.find("Movie-copy.bin").expect("copy listed");
+    assert!(big < copy, "output:\n{text}");
+    assert!(text.contains("2 matches"), "output:\n{text}");
+    assert!(!text.contains("note.txt"));
+
+    let out = spacerise(&[
+        "scan",
+        dir.path().to_str().unwrap(),
+        "--find",
+        "*.txt",
+        "--json",
+    ]);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["matches"]["total"], 1);
+    assert_eq!(value["matches"]["entries"][0]["name"], "note.txt");
+}
+
+#[test]
+fn second_scan_shows_what_changed() {
+    let dir = fixture();
+    let data = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let first = spacerise_with_data(&["scan", path, "--json"], data.path());
+    let value: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert!(
+        value.get("changes").is_none(),
+        "first scan has nothing to compare"
+    );
+    write(&dir.path().join("grown/huge.bin"), 30 << 20);
+    let second = spacerise_with_data(&["scan", path, "--json"], data.path());
+    let value: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    let grew = &value["changes"]["grew"][0];
+    assert!(grew["path"].as_str().unwrap().ends_with("grown"), "{value}");
+    assert_eq!(grew["before"], 0);
+    // --no-history neither compares nor records.
+    let third = spacerise_with_data(&["scan", path, "--json", "--no-history"], data.path());
+    let value: serde_json::Value = serde_json::from_slice(&third.stdout).unwrap();
+    assert!(value.get("changes").is_none());
 }
 
 #[test]

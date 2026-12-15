@@ -8,6 +8,8 @@ use spacerise_core::Error;
 use spacerise_core::scan::{
     IssueKind, NodeId, NodeKind, NodeView, ScanOptions, ScanProgress, ScanStats, ScanTree, scan,
 };
+use spacerise_core::settings::Settings;
+use spacerise_core::snapshot::{self, Changes};
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -22,10 +24,13 @@ pub struct ScanSummary {
     root_path: PathBuf,
     stats: ScanStats,
     permission_denied: usize,
+    /// What changed since an earlier scan of the same folder, if there was one.
+    changes: Option<Changes>,
 }
 
-fn summary(tree: &ScanTree) -> CmdResult<ScanSummary> {
+fn summary(tree: &ScanTree, changes: Option<Changes>) -> CmdResult<ScanSummary> {
     Ok(ScanSummary {
+        changes,
         root: tree.view(NodeId::ROOT).ok_or("empty scan")?,
         root_path: tree.root_path().to_path_buf(),
         stats: tree.stats(),
@@ -51,17 +56,23 @@ pub async fn start_scan(
     options.cross_filesystems = cross_filesystems;
     let worker_cancel = cancel.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        scan(&options, &worker_cancel, |p| {
+        let tree = scan(&options, &worker_cancel, |p| {
             // A closed channel only means the window went away; keep scanning.
             let _ = on_progress.send(p.clone());
-        })
+        })?;
+        let keep = Settings::load().map_or(true, |s| s.keep_scan_history);
+        let changes = keep
+            .then(|| snapshot::record_scan(&tree, unix_now()))
+            .flatten();
+        Ok::<_, Error>((tree, changes))
     })
     .await
     .map_err(err)?;
     match result {
-        Ok(tree) => {
-            let out = summary(&tree)?;
+        Ok((tree, changes)) => {
+            let out = summary(&tree, changes.clone())?;
             *lock(&state.scan) = Some(Arc::new(tree));
+            *lock(&state.changes) = changes;
             Ok(out)
         }
         Err(Error::Cancelled) => Err("cancelled".into()),
@@ -79,7 +90,69 @@ pub fn cancel_operation(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn current_scan(state: State<'_, AppState>) -> Option<ScanSummary> {
     let tree = lock(&state.scan).clone()?;
-    summary(&tree).ok()
+    let changes = lock(&state.changes).clone();
+    summary(&tree, changes).ok()
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Matches of a search, largest first.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResults {
+    results: Vec<SearchResult>,
+    /// Matches found before `limit` was applied.
+    total: usize,
+}
+
+/// One match: the node, its folder and its path.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    #[serde(flatten)]
+    view: NodeView,
+    parent: Option<NodeId>,
+    path: PathBuf,
+}
+
+/// Finds files and folders of the current scan by name (`*` and `?` allowed).
+#[tauri::command]
+pub async fn search_scan(
+    state: State<'_, AppState>,
+    query: String,
+    limit: usize,
+) -> CmdResult<SearchResults> {
+    let tree = state.tree()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let hits = tree.search(&query, limit.clamp(1, 1000));
+        SearchResults {
+            results: hits
+                .ids
+                .iter()
+                .filter_map(|id| {
+                    Some(SearchResult {
+                        view: tree.view(*id)?,
+                        parent: tree.parent(*id),
+                        path: tree.path(*id),
+                    })
+                })
+                .collect(),
+            total: hits.total,
+        }
+    })
+    .await
+    .map_err(err)
+}
+
+/// The node of the current scan at `path`, if it is there.
+#[tauri::command]
+pub fn find_node(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Option<NodeId>> {
+    let tree = state.tree()?;
+    Ok(tree.find(&path).filter(|id| !tree.is_removed(*id)))
 }
 
 /// A node with its full path.

@@ -665,4 +665,20 @@ mod force {
         assert!(!tracked.exists());
         assert!(secret.exists());
     }
+
+    #[test]
+    fn a_forced_item_that_changes_afterwards_is_skipped() {
+        let w = World::new();
+        let repo = w.home.join("Desktop/work");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let tracked = repo.join("notes.txt");
+        write(&tracked, 100);
+        let mut plan = CleanPlan::build(vec![item(&tracked)], Origin::User, &w.guard);
+        assert_eq!(plan.force(&w.guard), 1);
+        // New content after the user forced the plan: not what they agreed to delete.
+        write(&tracked, 5_000);
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.cleaned, 0, "{:?}", report.results);
+        assert!(tracked.exists());
+    }
 }

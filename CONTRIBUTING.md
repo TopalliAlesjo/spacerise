@@ -70,13 +70,15 @@ min_age_days = 14
 | `{library}` | `~/Library` | — | — |
 | `{localappdata}` | — | — | `%LOCALAPPDATA%` |
 | `{appdata}` | — | — | `%APPDATA%` |
+| `{downloads}` | `~/Downloads` | XDG download folder | `%USERPROFILE%\Downloads` |
 | `{temp}` | per-user temp folder | `/tmp` | `%TEMP%` |
 
 A rule whose variable does not exist on the current OS is skipped.
 
 ### 3. Categories and risk
 
-Categories: `system-cache`, `dev-artifacts`, `package-cache`, `docker`, `logs`, `trash`.
+Categories: `system-cache`, `dev-artifacts`, `package-cache`, `docker`, `logs`, `downloads`,
+`trash`.
 
 - **safe**: the owner recreates it automatically and nothing personal is lost. It is
   pre-selected, so be sure.

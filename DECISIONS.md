@@ -300,7 +300,8 @@ work tree, app data picked by hand, rule items outside the home folder, files th
 the review, and cloud-only files. The others never can: system folders, other users' files, key
 folders (the home folder, Desktop, ...), credentials and keychains, personal libraries, folders the
 user protected, and other disks. Forced items are checked again, with the same split, right before
-they are cleaned. "Don't ask again" only skips the confirmation when items go to the Trash;
+they are cleaned, and must not have changed since they were forced: Force accepts what was there
+when the user clicked, not what is there later. "Don't ask again" only skips the confirmation when items go to the Trash;
 permanent deletion always asks (a click, no typing).
 
 ## D42 — Startup and background programs
@@ -312,4 +313,33 @@ macOS, Task Manager's `StartupApproved` values and Store apps' background permis
 users on Windows (HKLM) need administrator rights, so the app points to Task Manager instead.
 Suggestions come from a curated list (`core/rules/startup.toml`) with the same Safe / Review levels
 as cleaning rules; desktop and system components are listed but locked. "Stop now" sends SIGTERM on
-macOS and Linux; on Windows it asks the program to close and forces only windowless processes.
+macOS and Linux; on Windows it asks each process to close and forces only the ones that refuse
+(windowless processes), one at a time, so a window that is asking to save is never forced. Only
+the current user's processes are reached, never system ones or Spacerise itself.
+
+## D43 — What changed since the last scan
+
+After each scan Spacerise keeps the paths and sizes of the larger folders (at least 1 MB and at
+least 1/10,000 of the total, at most 4,000 folders, 12 levels deep) in its data folder: no file
+names, no contents. The next scan of the same folder is compared with the newest snapshot that is
+at least 6 hours older (scans in a row replace the latest one, so they keep an older baseline).
+The list points at the folder that explains a change: a folder is listed only if no subfolder
+accounts for 60% of its change, and a folder whose subfolder is listed is left out. Six snapshots
+are kept per folder and the 40 most recently scanned folders are remembered. A size of 0 only
+means "below the threshold", so the UI says "under 1 MB" rather than "new" or "gone". When the two
+scans could read very different numbers of items (Full Disk Access granted in between), the panel
+says so. The history can be turned off and deleted in Settings (`--no-history` in the CLI).
+
+## D44 — Installers in Downloads
+
+A new "Old downloads" category offers installers downloaded more than 14 days ago, as Review
+(never pre-selected): `.dmg`, `.pkg`, `.xip` on macOS; `.msi`, `.msix` and `.exe` files whose name
+contains `setup` or `install` on Windows (other `.exe` files may be portable apps); `.deb` and
+`.rpm` on Linux (AppImages are the app itself). Other files in Downloads stay in the "old files"
+finder, where the user picks them one by one.
+
+## D45 — Finding by name
+
+The space map can search the scanned tree by name: plain text matches anywhere in the name,
+ignoring ASCII letter case; `*` and `?` match the whole name with the file system's usual case
+rule. The search runs over the scan in memory (no disk access) and lists the 200 largest matches.

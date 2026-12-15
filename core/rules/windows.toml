@@ -136,3 +136,16 @@ category = "logs"
 risk = "safe"
 paths = ["{localappdata}/Microsoft/Windows/WER/ReportArchive/*", "{localappdata}/Microsoft/Windows/WER/ReportQueue/*"]
 min_age_days = 7
+
+# ── Old downloads ─────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "windows.downloaded-installers"
+name = "Installers in Downloads"
+description = "Setup programs and installer packages (.msi, .msix, setup and installer .exe files) downloaded more than 14 days ago. Once an app is installed, its installer is no longer needed."
+category = "downloads"
+risk = "review"
+# Plain .exe files are left alone: they may be portable apps you run from Downloads.
+paths = ["{downloads}/*.msi", "{downloads}/*.msix", "{downloads}/*.msixbundle", "{downloads}/*setup*.exe", "{downloads}/*install*.exe"]
+min_age_days = 14
+note = "Keep installers of apps you cannot download again."

@@ -25,14 +25,16 @@ Spacerise is a free, open-source disk cleaner for **macOS, Windows and Linux**, 
 desktop app and a command-line tool built on the same Rust engine.
 
 - **See** what takes up space with an interactive treemap and a sortable list. It scans
-  a million files in about two seconds on a modern SSD.
+  a million files in about two seconds on a modern SSD. Find anything by name, and see what
+  grew since your last scan.
 - **Find** what is safe to remove: app caches, `node_modules`, Rust `target/`, Xcode
   DerivedData, package manager caches, Docker leftovers, old logs, large and old files, and
   duplicates.
 - **Free** space knowing exactly what will happen. Files go to the trash, every clean is
   previewed, and system folders are never touched.
 - **Free memory** the honest way: see which apps use your RAM and quit the ones you don't
-  need, gracefully, so they can still ask you to save (macOS and Windows).
+  need, gracefully, so they can still ask you to save (macOS and Windows). Turn off programs
+  that start by themselves (Xbox Game Bar, updaters, chat apps, ...), reversibly.
 
 <!-- SCREENSHOTS GO HERE. Save docs/screenshot-map.png and docs/screenshot-clean.png, then use:
 <p align="center">
@@ -87,6 +89,10 @@ easy path.
    - anything in a git repository that is not ignored by `.gitignore`, and `.git` itself
    - anything that changed since you reviewed it
    - any folder you protect yourself in Settings (`spacerise protect add <folder>`)
+
+   If you really mean it, **Force** (one click and a confirmation, or `--force`) cleans items
+   skipped for being in a git repository, being app data, having changed or being cloud-only.
+   The other protections can never be overridden.
 4. **Careful scanning.** Symbolic links are never followed. Hard links are counted once.
    Other disks mounted inside a folder are not entered. Cloud files (iCloud, OneDrive,
    Dropbox) that are not on your disk are **never downloaded**: they are marked "cloud only".
@@ -103,12 +109,16 @@ tests are in [`core/tests/safety.rs`](core/tests/safety.rs).
 Spacerise works **100% offline**. It has **no telemetry, no analytics, no crash reporting
 and no update checks**, and it sends **no data** to any server. Besides opening Finder,
 Explorer or System Settings when you click a button that says so, the only programs it ever
-starts are Docker and Xcode's `simctl`, and only to ask them about their own data.
+starts are Docker and Xcode's `simctl` (to ask them about their own data) and the system's own
+tools to turn startup programs off or stop them (`launchctl`, `systemctl --user`, `taskkill`).
+To show what changed between scans it keeps the sizes of the larger folders on your computer;
+this can be turned off and deleted in Settings.
 
 ## Command line
 
 ```bash
-spacerise scan ~/Projects               # what takes up space, as a tree
+spacerise scan ~/Projects               # what takes up space, as a tree, and what changed
+spacerise scan ~ --find '*.iso'         # find files and folders by name, largest first
 spacerise disks                         # total, used and free space per disk
 spacerise analyze                       # what Smart Clean could free (deletes nothing)
 spacerise clean --category node_modules --dry-run
@@ -118,6 +128,8 @@ spacerise large ~ --min-size 1GB --type video
 spacerise old --months 6                # Downloads and Desktop
 spacerise remove ~/Downloads/old.iso    # previewed, moved to the trash
 spacerise memory                        # RAM use and the apps using the most
+spacerise startup list                  # programs that start by themselves
+spacerise startup disable <id>          # turn one off (reversible: startup enable)
 spacerise history
 ```
 
@@ -133,6 +145,7 @@ are not run in a terminal, and `--permanent` to skip the trash.
 | Package caches | npm, pnpm, Yarn, Bun, pip, uv, Poetry, Cargo, Homebrew, Go, Deno, Composer, NuGet, Gradle, Maven, CocoaPods, Playwright and Puppeteer browsers |
 | Docker | unused images, stopped containers, build cache, unused volumes (via `docker system df`) |
 | Logs | old app logs and crash reports |
+| Old downloads | installers left in Downloads for more than 14 days (`.dmg`, `.pkg`, `.msi`, setup `.exe`, `.deb`, `.rpm`) |
 | Trash | size of the trash, with an option to empty it |
 
 Plus **large files** (any size threshold), **old files** in Downloads and Desktop, and

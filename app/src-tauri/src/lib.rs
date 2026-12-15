@@ -24,6 +24,8 @@ pub fn run() {
             scan::list_children,
             scan::node_path,
             scan::treemap,
+            scan::search_scan,
+            scan::find_node,
             clean::analyze_clean,
             clean::preview_clean,
             clean::preview_paths,
@@ -45,6 +47,8 @@ pub fn run() {
             settings::protect_folder,
             settings::unprotect_folder,
             settings::set_force_without_asking,
+            settings::set_keep_scan_history,
+            settings::forget_scan_history,
         ])
         .run(tauri::generate_context!());
 

@@ -4,19 +4,22 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0]
 
 ### Added
 
+- What changed since the last scan: the space map shows how much the folder grew or shrank since
+  an earlier scan and which folders explain it (`spacerise scan` prints it too). Can be turned
+  off and deleted in Settings, or with `--no-history`.
+- Find by name in the space map (Cmd/Ctrl+F; `*.mp4` style patterns) and `spacerise scan --find`.
+- "Old downloads": installers left in Downloads for more than 14 days (`.dmg`, `.pkg`, `.msi`,
+  setup `.exe`, `.deb`, `.rpm`), as Review items.
 - Startup & background: programs that start by themselves (LaunchAgents, Windows startup
   entries and background apps such as Xbox Game Bar and Calculator, Linux autostart and user
   services), with suggestions, a reversible on/off switch, "Stop now" and `spacerise startup`.
 - Background processes can be stopped from the Memory view.
 - Force clean: a red button in the review (and `--force`) cleans items skipped by soft
   protections after one confirmation, with an optional "don't ask again" for the Trash.
-
-### Added
-
 - Memory view and `spacerise memory`: RAM and swap use, the apps using the most memory, and
   graceful quitting of apps (macOS and Windows). No force-quit, no "RAM purge".
 - 36 new cleaning rules: SvelteKit, Nuxt, Turborepo, Parcel, Angular, Bower, Gradle and

@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use serde::Serialize;
 use spacerise_core::settings::{Settings, settings_path};
 
+use tauri::State;
+
 use super::{CmdResult, err};
+use crate::state::{AppState, lock};
 
 /// Settings plus the locations shown on the Settings page.
 #[derive(Serialize)]
@@ -15,11 +18,13 @@ pub struct SettingsView {
     settings_file: Option<PathBuf>,
     log_file: Option<PathBuf>,
     force_without_asking: bool,
+    keep_scan_history: bool,
 }
 
 fn view(settings: Settings) -> SettingsView {
     SettingsView {
         force_without_asking: settings.force_without_asking,
+        keep_scan_history: settings.keep_scan_history,
         protected: settings.protected,
         settings_file: settings_path(),
         log_file: spacerise_core::clean::journal::Journal::default_location()
@@ -57,4 +62,28 @@ pub fn set_force_without_asking(value: bool) -> CmdResult<SettingsView> {
     settings.force_without_asking = value;
     settings.save().map_err(err)?;
     Ok(view(settings))
+}
+
+/// Keep folder sizes after each scan to show what changed. Turning it off also deletes the
+/// sizes kept so far.
+#[tauri::command]
+pub fn set_keep_scan_history(state: State<'_, AppState>, value: bool) -> CmdResult<SettingsView> {
+    let mut settings = Settings::load().map_err(err)?;
+    settings.keep_scan_history = value;
+    settings.save().map_err(err)?;
+    if !value {
+        forget_scan_history(state)?;
+    }
+    Ok(view(settings))
+}
+
+/// Deletes the folder sizes kept from earlier scans.
+#[tauri::command]
+pub fn forget_scan_history(state: State<'_, AppState>) -> CmdResult<()> {
+    // What the current scan shows was computed from that history: forget it too.
+    *lock(&state.changes) = None;
+    match spacerise_core::snapshot::SnapshotStore::open_default() {
+        Some(store) => store.clear().map_err(err),
+        None => Ok(()),
+    }
 }

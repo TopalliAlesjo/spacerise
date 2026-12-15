@@ -497,12 +497,7 @@ fn clean_entry(entry: &PlanEntry, options: CleanOptions, guard: &SafetyGuard) ->
                 };
             }
             // Second check, immediately before touching the file system.
-            let fresh = match guard.approve_with(
-                approved.path(),
-                Some(&approved.fingerprint()),
-                approved.origin(),
-                approved.forced(),
-            ) {
+            let fresh = match guard.recheck(approved) {
                 Ok(fresh) => fresh,
                 Err(reason) => {
                     return Outcome::Skipped {

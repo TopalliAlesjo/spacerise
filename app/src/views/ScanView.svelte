@@ -4,11 +4,13 @@
   import TypeBar from "../components/TypeBar.svelte";
   import * as api from "../lib/api";
   import {
+    formatAgo,
     formatBytes,
     formatCount,
     formatDate,
     formatDuration,
     formatPercent,
+    formatSignedBytes,
     middleEllipsis,
     shortPath,
   } from "../lib/format";
@@ -54,13 +56,94 @@
     scanState.currentId = id;
   }
 
+  // ── Find by name ───────────────────────────────────────────────────────────
+  let query = $state("");
+  let search = $state<api.SearchResults | null>(null);
+  let searchError = $state("");
+  let searchInput = $state<HTMLInputElement>();
+  const searching = $derived(query.trim().length > 0);
+
+  $effect(() => {
+    const q = query.trim();
+    void preview.cleans; // cleaned items disappear from the results
+    if (!q || scanState.status !== "done") {
+      search = null;
+      searchError = "";
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .searchScan(q, 200)
+        .then((r) => {
+          if (q === query.trim()) {
+            search = r;
+            searchError = "";
+          }
+        })
+        .catch((e) => (searchError = api.errorMessage(e)));
+    }, 180);
+    return () => clearTimeout(timer);
+  });
+
+  /** Opens a match: a folder is shown itself, a file inside its folder. */
+  function openMatch(hit: api.SearchResult) {
+    const target = hit.kind === "dir" && hit.hasChildren ? hit.id : hit.parent;
+    if (target !== null) open(target);
+    query = "";
+  }
+
+  /** Path of a match's folder, relative to the scanned folder. */
+  function matchFolder(hit: api.SearchResult): string {
+    const root = scanState.summary?.rootPath ?? "";
+    const folder = hit.path.slice(0, Math.max(0, hit.path.length - hit.name.length - 1));
+    const rel = folder.startsWith(root) ? folder.slice(root.length).replace(/^[\\/]/, "") : folder;
+    return rel || "(top level)";
+  }
+
+  // ── What changed since the previous scan ────────────────────────────────────
+  let showChanges = $state(false);
+  let changeError = $state("");
+
+  async function openChange(change: api.FolderChange) {
+    changeError = "";
+    try {
+      const id = await api.findNode(change.path);
+      if (id === null) {
+        changeError = "That folder is no longer in this scan.";
+        return;
+      }
+      showChanges = false;
+      open(id);
+    } catch (e) {
+      changeError = api.errorMessage(e);
+    }
+  }
+
+  /** A folder size from a snapshot; 0 only means it was too small to be recorded. */
+  function sizeOrUnder(size: number, threshold: number): string {
+    return size === 0 ? `under ${formatBytes(threshold)}` : formatBytes(size);
+  }
+
+  function relative(path: string): string {
+    const root = scanState.summary?.rootPath ?? "";
+    const rel = path.startsWith(root) ? path.slice(root.length).replace(/^[\\/]/, "") : path;
+    return rel || path;
+  }
+
   function goUp() {
     if (parentId !== null) open(parentId);
   }
 
-  /** Backspace or Alt+↑ anywhere in the space map goes up one folder (not while typing). */
+  /** Backspace or Alt+↑ anywhere in the space map goes up one folder (not while typing).
+   *  Cmd/Ctrl+F finds by name. */
   function onWindowKeydown(e: KeyboardEvent) {
     if (scanState.status !== "done" || e.defaultPrevented) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      searchInput?.focus();
+      searchInput?.select();
+      return;
+    }
     const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, dialog");
     if (typing) return;
     if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) {
@@ -156,8 +239,72 @@
           {formatDuration(summary.stats.durationMs)}
         </span>
       </div>
-      <button class="btn" onclick={() => startScan(summary.rootPath)}>Rescan</button>
+      <div class="header-actions">
+        {#if summary.changes}
+          {@const delta = summary.changes.after - summary.changes.before}
+          <button
+            class="btn small changes-toggle"
+            class:open={showChanges}
+            aria-expanded={showChanges}
+            aria-controls="changes-panel"
+            onclick={() => (showChanges = !showChanges)}
+          >
+            <Icon name="trend" size={14} />
+            {Math.abs(delta) < 1e6 ? "No real change" : formatSignedBytes(delta)} since {formatAgo(summary.changes.since)}
+          </button>
+        {/if}
+        <button class="btn" onclick={() => startScan(summary.rootPath)}>Rescan</button>
+      </div>
     </header>
+
+    {#if showChanges && summary.changes}
+      {@const changes = summary.changes}
+      <div class="card changes" id="changes-panel" role="region" aria-label="What changed since the previous scan">
+        <div class="changes-head">
+          <div>
+            <strong>What changed since {formatDate(changes.since)}</strong>
+            <span class="muted small-text">{formatBytes(changes.before)} → {formatBytes(changes.after)}</span>
+          </div>
+          <button class="btn small ghost" aria-label="Close" onclick={() => (showChanges = false)}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+        {#if changes.grew.length === 0 && changes.shrank.length === 0}
+          <p class="muted small-text">No folder grew or shrank by much.</p>
+        {:else}
+          <div class="changes-cols">
+            {#each [{ title: "Grew", list: changes.grew, cls: "up" }, { title: "Shrank", list: changes.shrank, cls: "down" }] as col (col.title)}
+              {#if col.list.length > 0}
+                <div>
+                  <h3>{col.title}</h3>
+                  <ul class="change-list">
+                    {#each col.list as change (change.path)}
+                      <li>
+                        <button class="change" onclick={() => openChange(change)} title={change.path}>
+                          <span class="delta {col.cls}">{formatSignedBytes(change.after - change.before)}</span>
+                          <span class="name">{middleEllipsis(relative(change.path), 60)}</span>
+                          <span class="muted small-text">
+                            {sizeOrUnder(change.before, changes.threshold)} → {sizeOrUnder(change.after, changes.threshold)}
+                          </span>
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+        {#if Math.abs(changes.unreadableAfter - changes.unreadableBefore) > Math.max(20, changes.unreadableBefore / 5)}
+          <p class="muted small-text">
+            <Icon name="lock" size={12} />
+            The earlier scan could not read {formatCount(changes.unreadableBefore)} items and this one
+            {formatCount(changes.unreadableAfter)}, so part of the difference is only what each scan could see.
+          </p>
+        {/if}
+        {#if changeError}<p class="muted small-text">{changeError}</p>{/if}
+      </div>
+    {/if}
 
     {#if summary.permissionDenied > 0 || summary.stats.cloudOnly > 0}
       <div class="notes">
@@ -193,10 +340,73 @@
         </div>
 
         <div class="card list">
-          <div class="list-head">
-            <span>{formatCount(listing.children.length + listing.omittedCount)} items</span>
-            <span>{formatBytes(listing.node.size)}</span>
+          <div class="search">
+            <Icon name="search" size={14} />
+            <input
+              type="search"
+              placeholder="Find by name, e.g. invoice or *.mp4"
+              aria-label="Find files and folders by name"
+              bind:value={query}
+              bind:this={searchInput}
+              onkeydown={(e) => {
+                if (e.key === "Escape") query = "";
+              }}
+            />
           </div>
+          <div class="list-head">
+            {#if searching}
+              <span aria-live="polite">
+                {#if search}
+                  {formatCount(search.total)} {search.total === 1 ? "match" : "matches"}{search.total > search.results.length ? `, ${formatCount(search.results.length)} largest shown` : ""}
+                {:else}
+                  Searching…
+                {/if}
+              </span>
+              <button class="link" onclick={() => (query = "")}>Clear</button>
+            {:else}
+              <span>{formatCount(listing.children.length + listing.omittedCount)} items</span>
+              <span>{formatBytes(listing.node.size)}</span>
+            {/if}
+          </div>
+          {#if searching}
+            <ul aria-label="Search results">
+              {#if searchError}
+                <li class="omitted muted">{searchError}</li>
+              {:else if search && search.total === 0}
+                <li class="omitted muted">Nothing in this scan is named like “{query.trim()}”.</li>
+              {/if}
+              {#each search?.results ?? [] as hit (hit.id)}
+                <li>
+                  <button class="row-main" onclick={() => openMatch(hit)} title={hit.path}>
+                    <span class="icon"><Icon name={hit.kind === "dir" ? "folder" : "file"} size={16} /></span>
+                    <span class="name-wrap stacked">
+                      <span class="name">{hit.name}</span>
+                      <span class="where muted">{middleEllipsis(matchFolder(hit), 48)}</span>
+                    </span>
+                    <span class="meta">
+                      <span class="size">{formatBytes(hit.size)}</span>
+                      <span class="share">
+                        <span class="share-fill" style:width={formatPercent(hit.size, summary.root.size)}></span>
+                      </span>
+                      <span class="muted small">
+                        {hit.kind === "dir" ? `${formatCount(hit.files)} files` : formatDate(hit.mtime)}
+                      </span>
+                    </span>
+                  </button>
+                  <div class="row-actions">
+                    <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {hit.name}" onclick={() => api.revealPath(hit.path)}>
+                      <Icon name="reveal" size={14} />
+                    </button>
+                    {#if onRemove}
+                      <button class="btn small ghost" title="Remove…" aria-label="Remove {hit.name}" onclick={() => onRemove?.(hit.path)}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {:else}
           <ul>
             {#each listing.children as child (child.id)}
               <li>
@@ -242,6 +452,7 @@
               </li>
             {/if}
           </ul>
+          {/if}
         </div>
       </div>
     {:else if listError}
@@ -610,5 +821,142 @@
   .omitted {
     padding: 8px 12px;
     font-size: 12px;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .changes-toggle.open {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .changes {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 40%;
+    overflow-y: auto;
+  }
+
+  .changes-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .changes-head > div {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .small-text {
+    font-size: 12px;
+    margin: 0;
+  }
+
+  .changes-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+  }
+
+  .changes h3 {
+    margin: 0 0 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+
+  .change-list {
+    padding: 0;
+    overflow: visible;
+  }
+
+  .change {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    text-align: left;
+    font-size: 13px;
+  }
+
+  .change:disabled {
+    cursor: default;
+    opacity: 1;
+  }
+
+  .change .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delta {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  .delta.up {
+    color: var(--review);
+  }
+
+  .delta.down {
+    color: var(--safe);
+  }
+
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px 0;
+    color: var(--text-muted);
+  }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 9px;
+  }
+
+  .link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font-size: 12px;
+  }
+
+  .link:hover {
+    text-decoration: underline;
+  }
+
+  .stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  .where {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
   }
 </style>

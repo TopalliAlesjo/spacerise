@@ -205,7 +205,7 @@ fn load_system() -> Option<System> {
 }
 
 /// The pids of this process and its parents (the terminal or launcher that started it).
-fn own_lineage(sys: &System) -> Vec<Pid> {
+pub(crate) fn own_lineage(sys: &System) -> Vec<Pid> {
     let mut lineage = Vec::new();
     let mut current = sysinfo::get_current_pid().ok();
     while let Some(pid) = current {
@@ -464,26 +464,32 @@ pub fn stop_processes(pids: &[u32], name: &str) -> Result<()> {
     {
         let program = crate::process::find_program("taskkill")
             .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows\System32\taskkill.exe"));
-        let mut args: Vec<String> = Vec::new();
+        // One process at a time: a process with a window gets a close request (and can still
+        // ask to save); only one that has no window to ask, so refuses that request, is
+        // ended. Forcing them all together would also end windows that were closing.
+        let mut stopped = 0;
+        let mut last_error = String::new();
         for pid in pids {
-            args.push("/PID".into());
-            args.push(pid.to_string());
+            let pid = pid.to_string();
+            let out = crate::process::run(&program, &["/PID", &pid], Duration::from_secs(30))?;
+            if out.success {
+                stopped += 1;
+                continue;
+            }
+            let out =
+                crate::process::run(&program, &["/F", "/PID", &pid], Duration::from_secs(30))?;
+            if out.success {
+                stopped += 1;
+            } else {
+                last_error = out.stderr.trim().to_string();
+            }
         }
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = crate::process::run(&program, &refs, Duration::from_secs(30))?;
-        if out.success {
-            return Ok(());
-        }
-        // Windowless processes only accept a forced stop.
-        let mut forced = vec!["/F"];
-        forced.extend(refs.iter().copied());
-        let out = crate::process::run(&program, &forced, Duration::from_secs(30))?;
-        if out.success {
+        if stopped > 0 {
             Ok(())
         } else {
             Err(Error::Tool {
                 tool: "taskkill".into(),
-                message: out.stderr.trim().to_string(),
+                message: last_error,
             })
         }
     }

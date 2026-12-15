@@ -1,7 +1,7 @@
 //! User settings, stored as JSON in Spacerise's config folder.
 //!
-//! The only setting today is the list of **protected folders**: folders the user never
-//! wants cleaned. The safety guard refuses them, everything inside them, and any folder that
+//! The main setting is the list of **protected folders**: folders the user never wants
+//! cleaned. The safety guard refuses them, everything inside them, and any folder that
 //! contains one, whatever proposes the deletion (rules, finders or the user by hand).
 
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use crate::{Error, Result};
 const FILE_NAME: &str = "settings.json";
 
 /// Spacerise's settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Folders (or files) that are never cleaned.
@@ -21,6 +21,19 @@ pub struct Settings {
     /// "Don't ask again" for Force: skip the confirmation when forced items go to the trash.
     /// Permanent deletion always asks.
     pub force_without_asking: bool,
+    /// Keep folder sizes after each scan to show what changed since the previous one
+    /// (see [`crate::snapshot`]).
+    pub keep_scan_history: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            protected: Vec::new(),
+            force_without_asking: false,
+            keep_scan_history: true,
+        }
+    }
 }
 
 /// Where the settings file lives: `<config dir>/settings.json`.
@@ -107,6 +120,16 @@ mod tests {
         let mut loaded = loaded;
         assert!(loaded.unprotect(&target));
         assert!(!loaded.unprotect(&target));
+    }
+
+    #[test]
+    fn older_files_get_defaults_for_new_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, r#"{ "protected": [] }"#).unwrap();
+        let settings = Settings::load_from(&file).unwrap();
+        assert!(settings.keep_scan_history);
+        assert!(!settings.force_without_asking);
     }
 
     #[test]

@@ -122,3 +122,16 @@ description = "Logs from previous graphical sessions."
 category = "logs"
 risk = "safe"
 paths = ["{home}/.xsession-errors.old", "{data}/xorg/*.log.old"]
+
+# ── Old downloads ─────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "linux.downloaded-packages"
+name = "Packages in Downloads"
+description = "Software packages (.deb, .rpm) downloaded more than 14 days ago. Once a package is installed, the downloaded file is no longer needed."
+category = "downloads"
+risk = "review"
+# AppImages are left alone: they are the app itself, not an installer.
+paths = ["{downloads}/*.deb", "{downloads}/*.rpm"]
+min_age_days = 14
+note = "Keep packages you cannot download again."

@@ -363,7 +363,10 @@ mod tests {
     }
 
     fn paths(list: &[Change]) -> Vec<String> {
-        list.iter().map(|c| c.path.display().to_string()).collect()
+        // Compared with `/` on every OS (Windows joins paths with `\`).
+        list.iter()
+            .map(|c| c.path.display().to_string().replace('\\', "/"))
+            .collect()
     }
 
     #[test]

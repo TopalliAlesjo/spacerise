@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, LANGUAGES, setLanguage, t, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
@@ -16,7 +17,7 @@
   });
 
   async function add() {
-    const picked = await open({ directory: true, multiple: false, title: "Folder Spacerise must never clean" });
+    const picked = await open({ directory: true, multiple: false, title: t("Folder Spacerise must never clean") });
     if (typeof picked !== "string") return;
     try {
       settings = await api.protectFolder(picked);
@@ -68,21 +69,36 @@
 
 <section class="page">
   <header>
-    <h1>Settings</h1>
+    <h1>{t("Settings")}</h1>
   </header>
 
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}<p class="error">{tb(error)}</p>{/if}
+
+  <section class="card block">
+    <h2 id="language-title">{t("Language")}</h2>
+    <div class="segmented" role="radiogroup" aria-labelledby="language-title">
+      {#each LANGUAGES as lang (lang.value)}
+        <button
+          role="radio"
+          aria-checked={i18n.setting === lang.value}
+          class:active={i18n.setting === lang.value}
+          onclick={() => setLanguage(lang.value)}
+        >
+          {lang.value === "system" ? t("Same as the system") : lang.label}
+        </button>
+      {/each}
+    </div>
+  </section>
 
   <section class="card block">
     <div class="block-head">
       <div>
-        <h2>Protected folders</h2>
+        <h2>{t("Protected folders")}</h2>
         <p class="muted">
-          Spacerise never cleans these folders, anything inside them, or any folder that contains them: not with Smart
-          Clean, not from the space map, not with the finders. They still appear in scans.
+          {t("Spacerise never cleans these folders, anything inside them, or any folder that contains them: not with Smart Clean, not from the space map, not with the finders. They still appear in scans.")}
         </p>
       </div>
-      <button class="btn primary" onclick={add}><Icon name="plus" size={16} /> Add folder…</button>
+      <button class="btn primary" onclick={add}><Icon name="plus" size={16} /> {t("Add folder…")}</button>
     </div>
     {#if settings && settings.protected.length > 0}
       <ul class="list">
@@ -93,23 +109,23 @@
             <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {path}" onclick={() => api.revealPath(path)}>
               <Icon name="reveal" size={14} />
             </button>
-            <button class="btn small" onclick={() => remove(path)}>Remove</button>
+            <button class="btn small" onclick={() => remove(path)}>{t("Remove")}</button>
           </li>
         {/each}
       </ul>
     {:else if settings}
-      <p class="empty muted">No protected folders yet. Add the ones you care about most, for example a photo archive.</p>
+      <p class="empty muted">{t("No protected folders yet. Add the ones you care about most, for example a photo archive.")}</p>
     {/if}
   </section>
 
   {#if settings}
     <section class="card block">
-      <h2>Force clean</h2>
+      <h2>{t("Force clean")}</h2>
       <label class="toggle">
         <input type="checkbox" checked={!settings.forceWithoutAsking} onchange={(e) => setAsk(e.currentTarget.checked)} />
         <span>
-          Ask before forcing skipped items
-          <span class="muted">— when off, Force cleans right away if items go to the Trash. Permanent deletion always asks.</span>
+          {t("Ask before forcing skipped items")}
+          <span class="muted">— {t("when off, Force cleans right away if items go to the Trash. Permanent deletion always asks.")}</span>
         </span>
       </label>
     </section>
@@ -117,44 +133,43 @@
 
   {#if settings}
     <section class="card block">
-      <h2>Scan history</h2>
+      <h2>{t("Scan history")}</h2>
       <label class="toggle">
         <input type="checkbox" checked={settings.keepScanHistory} onchange={(e) => setHistory(e.currentTarget.checked)} />
         <span>
-          Show what changed since the previous scan
-          <span class="muted">— after each scan, keeps the paths and sizes of the larger folders (nothing about files), on this computer only.</span>
+          {t("Show what changed since the previous scan")}
+          <span class="muted">— {t("after each scan, keeps the paths and sizes of the larger folders (nothing about files), on this computer only.")}</span>
         </span>
       </label>
       {#if settings.keepScanHistory}
         <div class="row-inline">
-          <button class="btn small" onclick={forget} disabled={forgotten}>Forget scan history</button>
-          {#if forgotten}<span class="muted" role="status">Done. The next scan starts a new history.</span>{/if}
+          <button class="btn small" onclick={forget} disabled={forgotten}>{t("Forget scan history")}</button>
+          {#if forgotten}<span class="muted" role="status">{t("Done. The next scan starts a new history.")}</span>{/if}
         </div>
       {/if}
     </section>
   {/if}
 
   <section class="card block">
-    <h2>Privacy</h2>
+    <h2>{t("Privacy")}</h2>
     <p class="muted">
-      Spacerise works 100% offline. It has no telemetry, no analytics and no update checks, and it sends nothing to
-      any server.
+      {t("Spacerise works 100% offline. It has no telemetry, no analytics and no update checks, and it sends nothing to any server.")}
     </p>
   </section>
 
   {#if settings}
     <section class="card block">
-      <h2>Files Spacerise keeps</h2>
+      <h2>{t("Files Spacerise keeps")}</h2>
       <dl>
         {#if settings.logFile}
-          <dt>Clean log</dt>
+          <dt>{t("Clean log")}</dt>
           <dd class="mono">{shortPath(settings.logFile, ui.home)}</dd>
         {/if}
         {#if settings.settingsFile}
-          <dt>Settings</dt>
+          <dt>{t("Settings")}</dt>
           <dd class="mono">{shortPath(settings.settingsFile, ui.home)}</dd>
         {/if}
-        <dt>Version</dt>
+        <dt>{t("Version")}</dt>
         <dd>{ui.version}</dd>
       </dl>
     </section>
@@ -168,6 +183,35 @@
     flex-direction: column;
     gap: 14px;
     max-width: 900px;
+  }
+
+  .segmented {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    align-self: flex-start;
+  }
+
+  .segmented button {
+    border: 0;
+    background: none;
+    padding: 6px 14px;
+    border-radius: 8px;
+    color: var(--text-muted);
+    font: inherit;
+  }
+
+  .segmented button:hover {
+    color: var(--text);
+  }
+
+  .segmented button.active {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   }
 
   .row-inline {

@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import { ui, setTheme, type Theme } from "../lib/app.svelte";
 
@@ -40,27 +41,27 @@
           onclick={() => (ui.view = item.view)}
         >
           <Icon name={item.icon} />
-          {item.label}
+          {t(item.label)}
         </button>
       </li>
     {/each}
   </ul>
 
   <div class="footer">
-    <div class="themes" role="group" aria-label="Theme">
-      {#each themes as t (t.value)}
+    <div class="themes" role="group" aria-label={t("Theme")}>
+      {#each themes as theme (theme.value)}
         <button
-          class:active={ui.theme === t.value}
-          aria-pressed={ui.theme === t.value}
-          title={t.label}
-          aria-label={t.label}
-          onclick={() => setTheme(t.value)}
+          class:active={ui.theme === theme.value}
+          aria-pressed={ui.theme === theme.value}
+          title={t(theme.label)}
+          aria-label={t(theme.label)}
+          onclick={() => setTheme(theme.value)}
         >
-          <Icon name={t.icon} size={16} />
+          <Icon name={theme.icon} size={16} />
         </button>
       {/each}
     </div>
-    <p class="offline"><Icon name="shield" size={14} /> 100% offline · no telemetry</p>
+    <p class="offline"><Icon name="shield" size={14} /> {t("100% offline · no telemetry")}</p>
     {#if ui.version}<p class="version">v{ui.version}</p>{/if}
   </div>
 </nav>

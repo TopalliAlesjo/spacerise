@@ -422,6 +422,10 @@ function mockAnalysis() {
       item("/Users/demo/Downloads/Xcode_16.xip", 3.1e9, "review", "macos.downloaded-installers", "downloads"),
       item("/Users/demo/Downloads/Firefox 131.0.dmg", 140e6, "review", "macos.downloaded-installers", "downloads"),
     ]),
+    finding({ id: "common.app-leftovers", name: "Leftovers of uninstalled apps", description: "Data that apps left behind when they were removed.", category: "leftovers", risk: "review", note: "Check the names: if you plan to install the app again, its settings will be gone." }, [
+      item("/Users/demo/Library/Containers/com.example.OldEditor", 1.8e9, "review", "common.app-leftovers", "leftovers"),
+      item("/Users/demo/Library/Application Support/com.operasoftware.Opera", 420e6, "review", "common.app-leftovers", "leftovers"),
+    ]),
     finding({ id: "common.docker", name: "Docker unused data", description: "Unused images, containers, volumes and build cache.", category: "docker", risk: "review", note: "Docker deletes these permanently." }, [
       { ...item("Unused images (12 total)", 4.2e9, "review", "common.docker", "docker"), action: { type: "provider", op: "docker-images" }, permanent: true },
       { ...item("Unused volumes (3 total)", 900e6, "caution", "common.docker", "docker"), action: { type: "provider", op: "docker-volumes" }, permanent: true },

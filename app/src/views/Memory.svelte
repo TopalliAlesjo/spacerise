@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
   import StartupList from "../components/StartupList.svelte";
@@ -42,7 +43,7 @@
     report && report.status.total > 0 ? report.status.available / report.status.total : 1,
   );
   const monitorName = $derived(
-    ui.os === "macos" ? "Activity Monitor" : ui.os === "windows" ? "Task Manager" : "your system monitor",
+    t(ui.os === "macos" ? "Activity Monitor" : ui.os === "windows" ? "Task Manager" : "your system monitor"),
   );
 
   function ask(app: api.AppMemory, action: "quit" | "stop") {
@@ -61,14 +62,14 @@
     try {
       if (action === "stop") {
         await api.stopApplication(app);
-        message = `${app.name} was stopped. If it starts again by itself, turn it off in Startup & background.`;
+        message = t("{name} was stopped. If it starts again by itself, turn it off in Startup & background.", { name: app.name });
       } else {
         await api.quitApplication(app);
-        message = `${app.name} was asked to quit. If it has unsaved work, check its window.`;
+        message = t("{name} was asked to quit. If it has unsaved work, check its window.", { name: app.name });
       }
       setTimeout(refresh, 1500);
     } catch (e) {
-      message = api.errorMessage(e);
+      message = tb(api.errorMessage(e));
     } finally {
       quitting = "";
     }
@@ -77,11 +78,11 @@
 
 <section class="page">
   <header>
-    <h1>Memory</h1>
-    <p class="muted">Which apps use your RAM. Quitting the ones you are not using is what really frees memory.</p>
+    <h1>{t("Memory")}</h1>
+    <p class="muted">{t("Which apps use your RAM. Quitting the ones you are not using is what really frees memory.")}</p>
   </header>
 
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}<p class="error">{tb(error)}</p>{/if}
 
   {#if report}
     {@const s = report.status}
@@ -89,31 +90,31 @@
       <div class="numbers">
         <div>
           <span class="big">{formatBytes(s.used)}</span>
-          <span class="muted">used of {formatBytes(s.total)} ({formatPercent(s.used, s.total)})</span>
+          <span class="muted">{t("used of {total} ({percent})", { total: formatBytes(s.total), percent: formatPercent(s.used, s.total) })}</span>
         </div>
         <span class="badge {pressure < 0.1 ? 'caution' : pressure < 0.25 ? 'review' : 'safe'}">
-          {pressure < 0.1 ? "Memory is tight" : pressure < 0.25 ? "Getting full" : "Plenty available"}
+          {t(pressure < 0.1 ? "Memory is tight" : pressure < 0.25 ? "Getting full" : "Plenty available")}
         </span>
       </div>
       <UsageBar used={s.used} total={s.total} height={10} />
       <div class="sub muted">
-        <span><strong>{formatBytes(s.available)}</strong> available</span>
-        {#if s.swapTotal > 0}<span>Swap: {formatBytes(s.swapUsed)} of {formatBytes(s.swapTotal)}</span>{/if}
+        <span>{@html th("<strong>{size}</strong> available", { size: formatBytes(s.available) })}</span>
+        {#if s.swapTotal > 0}<span>{t("Swap: {used} of {total}", { used: formatBytes(s.swapUsed), total: formatBytes(s.swapTotal) })}</span>{/if}
       </div>
     </div>
 
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>Running apps</button>
-      <button role="tab" aria-selected={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>Startup & background</button>
+      <button role="tab" aria-selected={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>{t("Running apps")}</button>
+      <button role="tab" aria-selected={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>{t("Startup & background")}</button>
     </div>
 
     {#if tab === "startup"}
       <StartupList />
     {:else}
     <div class="toolbar">
-      <h2>Apps using the most memory</h2>
+      <h2>{t("Apps using the most memory")}</h2>
       {#if ui.os === "macos"}
-        <label class="toggle"><input type="checkbox" bind:checked={showBackground} /> Show background processes</label>
+        <label class="toggle"><input type="checkbox" bind:checked={showBackground} /> {t("Show background processes")}</label>
       {/if}
     </div>
 
@@ -125,18 +126,18 @@
           <span class="name" title={app.name}>{app.name}</span>
           <span class="share"><span class="fill" style:width="{(app.memory / largest) * 100}%"></span></span>
           <span class="mem">{formatBytes(app.memory)}</span>
-          <span class="procs muted">{app.pids.length > 1 ? `${app.pids.length} processes` : ""}</span>
+          <span class="procs muted">{app.pids.length > 1 ? t("{count} processes", { count: app.pids.length }) : ""}</span>
           <span class="action">
             {#if app.canQuit}
               <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "quit")}>
-                {quitting === app.name ? "Quitting…" : "Quit"}
+                {quitting === app.name ? t("Quitting…") : t("Quit")}
               </button>
             {:else if app.canStop}
-              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "stop")} title={app.note ?? ""}>
-                {quitting === app.name ? "Stopping…" : "Stop"}
+              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "stop")} title={tb(app.note ?? "")}>
+                {quitting === app.name ? t("Stopping…") : t("Stop")}
               </button>
             {:else}
-              <span class="muted small" title={app.note ?? ""}>{app.note}</span>
+              <span class="muted small" title={tb(app.note ?? "")}>{tb(app.note ?? "")}</span>
             {/if}
           </span>
         </li>
@@ -145,34 +146,30 @@
 
     <p class="muted small explain">
       <Icon name="shield" size={14} />
-      Spacerise never touches system processes. Apps are asked to quit, exactly like choosing Quit in their menu,
-      so they can ask you to save; background processes are asked to stop. "RAM cleaner" tricks are left out on purpose:
-      your system uses free memory as a cache and manages it better than any purge.
-      {#if !report.quitSupported}Here apps are stopped with a normal end signal: save your work first, or quit them from the app or {monitorName}.{/if}
+      {t("Spacerise never touches system processes. Apps are asked to quit, exactly like choosing Quit in their menu, so they can ask you to save; background processes are asked to stop. “RAM cleaner” tricks are left out on purpose: your system uses free memory as a cache and manages it better than any purge.")}
+      {#if !report.quitSupported}{t("Here apps are stopped with a normal end signal: save your work first, or quit them from the app or {monitor}.", { monitor: monitorName })}{/if}
     </p>
     {/if}
   {:else if !error}
-    <p class="muted">Reading memory…</p>
+    <p class="muted">{t("Reading memory…")}</p>
   {/if}
 </section>
 
 {#if confirming}
   <dialog bind:this={dialog} onclose={() => (confirming = null)} aria-labelledby="quit-title">
     <div class="sheet">
-      <h2 id="quit-title">{confirmAction === "stop" ? "Stop" : "Quit"} {confirming.name}?</h2>
+      <h2 id="quit-title">{t(confirmAction === "stop" ? "Stop {name}?" : "Quit {name}?", { name: confirming.name })}</h2>
       <p class="muted">
         {#if confirmAction === "stop"}
-          {confirming.name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it
-          off in Startup & background to stop it for good.
+          {t("{name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it off in Startup & background to stop it for good.", { name: confirming.name })}
         {:else}
-          {confirming.name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask
-          you first.
+          {t("{name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask you first.", { name: confirming.name })}
         {/if}
-        This frees about <strong>{formatBytes(confirming.memory)}</strong>.
+        {@html th("This frees about <strong>{size}</strong>.", { size: formatBytes(confirming.memory) })}
       </p>
       <div class="actions">
-        <button class="btn" onclick={() => dialog?.close()}>Cancel</button>
-        <button class="btn primary" onclick={quit}>{confirmAction === "stop" ? "Stop" : "Quit"} {confirming.name}</button>
+        <button class="btn" onclick={() => dialog?.close()}>{t("Cancel")}</button>
+        <button class="btn primary" onclick={quit}>{t(confirmAction === "stop" ? "Stop {name}" : "Quit {name}", { name: confirming.name })}</button>
       </div>
     </div>
   </dialog>
@@ -218,7 +215,7 @@
     font-size: 13px;
   }
 
-  .sub strong {
+  .sub :global(strong) {
     color: var(--text);
   }
 

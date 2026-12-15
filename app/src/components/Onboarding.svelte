@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th } from "../lib/i18n.svelte";
   // First-run welcome: what Spacerise promises, and (on macOS) the optional Full Disk Access step.
   import Icon from "./Icon.svelte";
   import * as api from "../lib/api";
@@ -41,8 +42,8 @@
         <rect x="44" y="8" width="14" height="50" rx="4" />
       </svg>
       <div>
-        <h2 id="welcome-title">Welcome to Spacerise</h2>
-        <p class="muted">See what fills your disk. Free space without breaking anything.</p>
+        <h2 id="welcome-title">{t("Welcome to Spacerise")}</h2>
+        <p class="muted">{t("See what fills your disk. Free space without breaking anything.")}</p>
       </div>
     </div>
 
@@ -50,7 +51,7 @@
       {#each promises as p (p.title)}
         <li>
           <span class="icon"><Icon name={p.icon} size={20} /></span>
-          <span><strong>{p.title}</strong><br /><span class="muted">{p.text}</span></span>
+          <span><strong>{t(p.title)}</strong><br /><span class="muted">{t(p.text)}</span></span>
         </li>
       {/each}
     </ul>
@@ -58,36 +59,34 @@
     {#if os === "macos"}
       <section class="fda card">
         <div class="fda-head">
-          <strong>Optional: Full Disk Access</strong>
+          <strong>{t("Optional: Full Disk Access")}</strong>
           {#if fda === "granted"}
-            <span class="badge safe"><Icon name="check" size={12} /> on</span>
+            <span class="badge safe"><Icon name="check" size={12} /> {t("on")}</span>
           {:else}
-            <span class="badge review">off</span>
+            <span class="badge review">{t("off")}</span>
           {/if}
         </div>
         {#if fda === "granted"}
-          <p class="muted">Spacerise can see every folder. Sizes will be complete.</p>
+          <p class="muted">{t("Spacerise can see every folder. Sizes will be complete.")}</p>
         {:else}
           <p class="muted">
-            macOS hides some folders (Mail, Safari, the Trash, other apps' data) unless you allow it. Without it, Spacerise
-            still works: those folders are not counted, and macOS may ask before Spacerise reads your Desktop, Documents
-            or Downloads (click <strong>Allow</strong>).
+            {@html th("macOS hides some folders (Mail, Safari, the Trash, other apps' data) unless you allow it. Without it, Spacerise still works: those folders are not counted, and macOS may ask before Spacerise reads your Desktop, Documents or Downloads (click <strong>Allow</strong>).")}
           </p>
           <ol>
-            <li>Open System Settings › Privacy & Security › Full Disk Access.</li>
-            <li>Turn on <strong>Spacerise</strong> (or add it with <strong>+</strong> from Applications).</li>
-            <li>Come back here: the status updates by itself.</li>
+            <li>{t("Open System Settings › Privacy & Security › Full Disk Access.")}</li>
+            <li>{@html th("Turn on <strong>Spacerise</strong> (or add it with <strong>+</strong> from Applications).")}</li>
+            <li>{t("Come back here: the status updates by itself.")}</li>
           </ol>
           <div class="row">
-            <button class="btn small primary" onclick={() => api.openFullDiskAccessSettings()}>Open System Settings</button>
-            <button class="btn small ghost" onclick={check}>Check again</button>
+            <button class="btn small primary" onclick={() => api.openFullDiskAccessSettings()}>{t("Open System Settings")}</button>
+            <button class="btn small ghost" onclick={check}>{t("Check again")}</button>
           </div>
         {/if}
       </section>
     {/if}
 
     <div class="actions">
-      <button class="btn primary" onclick={finish}>Get started</button>
+      <button class="btn primary" onclick={finish}>{t("Get started")}</button>
     </div>
   </div>
 </dialog>

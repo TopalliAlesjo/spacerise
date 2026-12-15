@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ruleText, t, th, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
@@ -79,22 +80,24 @@
   }
 
   function itemLabel(item: api.CleanItem): string {
-    return item.action.type === "delete" ? shortPath(item.label, ui.home) : item.label;
+    return item.action.type === "delete" ? shortPath(item.label, ui.home) : tb(item.label);
   }
+
+  const RISK_LABEL: Record<api.Risk, string> = { safe: "Safe", review: "Review", caution: "Caution" };
 </script>
 
 <section class="page">
   <header>
     <div>
-      <h1>Smart Clean</h1>
-      <p class="muted">Caches, build folders and other files that are safe to remove.</p>
+      <h1>{t("Smart Clean")}</h1>
+      <p class="muted">{t("Caches, build folders and other files that are safe to remove.")}</p>
     </div>
     {#if cleanState.status === "running"}
-      <button class="btn" onclick={cancelAnalysis}>Cancel</button>
+      <button class="btn" onclick={cancelAnalysis}>{t("Cancel")}</button>
     {:else if cleanState.status !== "idle"}
       <button class="btn" onclick={runAnalysis}>
         <Icon name="sparkles" size={16} />
-        Analyze again
+        {t("Analyze again")}
       </button>
     {/if}
   </header>
@@ -103,53 +106,52 @@
     <div class="card running">
       <div class="spinner" aria-hidden="true"></div>
       <div>
-        <strong>{cleanState.progress?.step ?? "Starting"}…</strong>
+        <strong>{cleanState.progress ? tb(cleanState.progress.step) : t("Starting")}…</strong>
         {#if waitingOnOs}
           <p class="hint">
-            macOS may be asking for permission to read a folder. Click <strong>Allow</strong>; otherwise that folder is
-            skipped.
+            {@html th("macOS may be asking for permission to read a folder. Click <strong>Allow</strong>; otherwise that folder is skipped.")}
           </p>
         {/if}
         <p class="muted">
           {#if cleanState.progress && cleanState.progress.folders > 0}
-            {formatCount(cleanState.progress.folders)} folders searched
+            {t("{count} folders searched", { count: formatCount(cleanState.progress.folders) })}
           {:else if cleanState.progress}
-            Step {Math.min(cleanState.progress.done + 1, cleanState.progress.total)} of {cleanState.progress.total}
+            {t("Step {done} of {total}", { done: Math.min(cleanState.progress.done + 1, cleanState.progress.total), total: cleanState.progress.total })}
           {/if}
         </p>
       </div>
     </div>
   {:else if cleanState.status === "error"}
-    <div class="card running"><Icon name="alert" /> <span>{cleanState.error}</span></div>
+    <div class="card running"><Icon name="alert" /> <span>{tb(cleanState.error)}</span></div>
   {:else if cleanState.status === "idle"}
     <div class="card empty">
       <span class="empty-icon"><Icon name="sparkles" size={28} /></span>
-      <h2>Find what you can safely remove</h2>
+      <h2>{t("Find what you can safely remove")}</h2>
       <p class="muted">
-        Spacerise looks for caches, build folders and leftovers, and only reads sizes. Nothing is deleted until you
-        review the list and confirm.
+        {t("Spacerise looks for caches, build folders and leftovers, and only reads sizes. Nothing is deleted until you review the list and confirm.")}
       </p>
-      <button class="btn primary big" onclick={runAnalysis}><Icon name="sparkles" size={16} /> Analyze</button>
+      <button class="btn primary big" onclick={runAnalysis}><Icon name="sparkles" size={16} /> {t("Analyze")}</button>
       <ul class="muted legend">
-        <li><span class="badge safe">Safe</span> recreated automatically · selected for you</li>
-        <li><span class="badge review">Review</span> usually fine, but check first</li>
-        <li><span class="badge caution">Caution</span> may lose data or is permanent · never selected for you</li>
+        <li><span class="badge safe">{t("Safe")}</span> {t("recreated automatically · selected for you")}</li>
+        <li><span class="badge review">{t("Review")}</span> {t("usually fine, but check first")}</li>
+        <li><span class="badge caution">{t("Caution")}</span> {t("may lose data or is permanent · never selected for you")}</li>
       </ul>
     </div>
   {/if}
 
   {#if cleanState.analysis && cleanState.status !== "running"}
     <p class="summary">
-      Found <strong>{formatBytes(cleanState.analysis.total)}</strong> in {formatDuration(cleanState.analysis.durationMs)}.
+      {@html th("Found <strong>{size}</strong> in {time}.", { size: formatBytes(cleanState.analysis.total), time: formatDuration(cleanState.analysis.durationMs) })}
     </p>
     {#each categories as group (group.category)}
       <section class="card group">
         <h2>
-          <span>{api.CATEGORY_LABELS[group.category]}</span>
+          <span>{t(api.CATEGORY_LABELS[group.category])}</span>
           <span class="muted">{formatBytes(group.size)}</span>
         </h2>
         {#each group.findings as finding (finding.rule.id)}
           {@const state = findingState(finding)}
+          {@const text = ruleText(finding.rule)}
           <div class="finding">
             <div class="finding-row">
               <input
@@ -158,24 +160,24 @@
                 indeterminate={state === "some"}
                 disabled={finding.items.length === 0}
                 onchange={() => toggleFinding(finding)}
-                aria-label="Select all of {finding.rule.name}"
+                aria-label={t("Select all of {name}", { name: text.name })}
               />
               <button class="finding-main" onclick={() => toggleOpen(finding.rule.id)} aria-expanded={open.has(finding.rule.id)}>
                 <span class="title">
-                  {finding.rule.name}
-                  <span class="badge {finding.rule.risk}">{finding.rule.risk}</span>
+                  {text.name}
+                  <span class="badge {finding.rule.risk}">{t(RISK_LABEL[finding.rule.risk])}</span>
                 </span>
-                <span class="desc muted">{finding.rule.description}</span>
+                <span class="desc muted">{text.description}</span>
               </button>
               <span class="size">{formatBytes(finding.size)}</span>
             </div>
             {#if finding.error}
-              <p class="error"><Icon name="alert" size={14} /> {finding.error}</p>
+              <p class="error"><Icon name="alert" size={14} /> {tb(finding.error)}</p>
             {/if}
             {#if open.has(finding.rule.id)}
-              {#if finding.rule.note}<p class="note"><Icon name="alert" size={14} /> {finding.rule.note}</p>{/if}
+              {#if text.note}<p class="note"><Icon name="alert" size={14} /> {text.note}</p>{/if}
               {#if finding.skippedRecent > 0}
-                <p class="muted small">{finding.skippedRecent} recently used items are not offered.</p>
+                <p class="muted small">{tn(finding.skippedRecent, "{count} recently used item is not offered.", "{count} recently used items are not offered.", { count: finding.skippedRecent })}</p>
               {/if}
               <ul class="items">
                 {#each finding.items as item (item.id)}
@@ -183,8 +185,8 @@
                     <label>
                       <input type="checkbox" checked={cleanState.selected.has(item.id)} onchange={() => toggleItem(item)} />
                       <span class="path mono" title={item.label}>{itemLabel(item)}</span>
-                      {#if item.risk !== finding.rule.risk}<span class="badge {item.risk}">{item.risk}</span>{/if}
-                      {#if item.permanent}<span class="badge caution">permanent</span>{/if}
+                      {#if item.risk !== finding.rule.risk}<span class="badge {item.risk}">{t(RISK_LABEL[item.risk])}</span>{/if}
+                      {#if item.permanent}<span class="badge caution">{t("permanent")}</span>{/if}
                       <span class="item-size">{formatBytes(item.size)}</span>
                     </label>
                   </li>
@@ -199,10 +201,10 @@
 
   {#if cleanState.analysis && cleanState.status === "done"}
     <div class="bar card">
-      <span><strong>{formatCount(selection.count)}</strong> items selected · <strong>{formatBytes(selection.size)}</strong></span>
+      <span>{@html th("<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
       {#if onReview}
         <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
-          Review & clean…
+          {t("Review & clean…")}
         </button>
       {/if}
     </div>

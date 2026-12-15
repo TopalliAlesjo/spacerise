@@ -4,6 +4,17 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- App leftovers: Smart Clean finds the data of apps that are no longer installed (macOS
+  containers and Application Support folders, unused AppData folders on Windows, Flatpak and
+  Snap data on Linux), conservatively and as Review items (`spacerise clean -c leftovers`).
+- The app speaks Italian: Settings › Language (same as the system, English or Italiano),
+  with dates and numbers in the chosen language. Cleaning rules and startup suggestions are
+  translated too.
+
 ## [0.2.0]
 
 ### Added

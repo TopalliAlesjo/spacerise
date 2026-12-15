@@ -1,4 +1,11 @@
-// Formatting helpers. Sizes use decimal units, like the Rust core and Finder.
+// Formatting helpers. Sizes use decimal units, like the Rust core and Finder. Numbers and
+// dates follow the interface language ("1.2 GB" in English, "1,2 GB" in Italian).
+import { i18n, locale, t, tn } from "./i18n.svelte";
+
+/** A decimal number with the interface language's separator. */
+function decimal(text: string): string {
+  return i18n.lang === "it" ? text.replace(".", ",") : text;
+}
 
 const UNITS = ["B", "kB", "MB", "GB", "TB", "PB"];
 
@@ -10,7 +17,7 @@ export function formatBytes(bytes: number): string {
     value /= 1000;
     unit += 1;
   }
-  return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${UNITS[unit]}`;
+  return `${decimal(value >= 100 ? value.toFixed(0) : value.toFixed(1))} ${UNITS[unit]}`;
 }
 
 /** A size change with its sign: "+1.2 GB", "−300 MB". */
@@ -21,40 +28,38 @@ export function formatSignedBytes(delta: number): string {
 /** How long ago a Unix time was: "3 hours ago", "5 days ago", or the date when older. */
 export function formatAgo(secs: number, now = Date.now() / 1000): string {
   const s = Math.max(0, now - secs);
-  if (s < 3600) return "less than an hour ago";
+  if (s < 3600) return t("less than an hour ago");
   if (s < 86_400) {
     const h = Math.floor(s / 3600);
-    return `${h} hour${h === 1 ? "" : "s"} ago`;
+    return tn(h, "{count} hour ago", "{count} hours ago", { count: h });
   }
   const d = Math.floor(s / 86_400);
-  if (d < 30) return d === 1 ? "yesterday" : `${d} days ago`;
-  return `on ${formatDate(secs)}`;
+  if (d < 30) return d === 1 ? t("yesterday") : t("{count} days ago", { count: d });
+  return t("on {date}", { date: formatDate(secs) });
 }
 
 export function formatCount(n: number): string {
-  return n.toLocaleString("en-US");
+  return n.toLocaleString(locale());
 }
 
 export function formatPercent(part: number, total: number): string {
   if (total <= 0) return "0%";
   const p = (part / total) * 100;
-  return p >= 10 ? `${p.toFixed(0)}%` : `${p.toFixed(1)}%`;
+  return p >= 10 ? `${p.toFixed(0)}%` : `${decimal(p.toFixed(1))}%`;
 }
 
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)} s`;
+  if (s < 60) return `${decimal(s.toFixed(1))} s`;
   return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 }
 
-// The interface is in English, so dates are too ("Sep 11, 2025"), in the user's time zone.
-const LOCALE = "en-US";
-
+// Dates in the interface language ("Sep 11, 2025", "11 set 2025"), in the user's time zone.
 /** Unix seconds to a short date. */
 export function formatDate(secs: number | null | undefined): string {
   if (secs == null) return "—";
-  return new Date(secs * 1000).toLocaleDateString(LOCALE, {
+  return new Date(secs * 1000).toLocaleDateString(locale(), {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -63,7 +68,7 @@ export function formatDate(secs: number | null | undefined): string {
 
 /** Unix seconds to a date and time. */
 export function formatDateTime(secs: number): string {
-  return new Date(secs * 1000).toLocaleString(LOCALE, {
+  return new Date(secs * 1000).toLocaleString(locale(), {
     year: "numeric",
     month: "short",
     day: "numeric",

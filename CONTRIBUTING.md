@@ -78,7 +78,7 @@ A rule whose variable does not exist on the current OS is skipped.
 ### 3. Categories and risk
 
 Categories: `system-cache`, `dev-artifacts`, `package-cache`, `docker`, `logs`, `downloads`,
-`trash`.
+`leftovers`, `trash`.
 
 - **safe**: the owner recreates it automatically and nothing personal is lost. It is
   pre-selected, so be sure.
@@ -102,6 +102,20 @@ users' files, credentials or tracked git files, whatever path it names.
 
 You can also try rules without rebuilding: put a `.toml` file in the folder printed by
 `spacerise rules --paths`.
+
+### 5. Translate it
+
+The app is in English and Italian. Add your rule's Italian name, description and note to
+[`app/src/lib/i18n/rules.it.ts`](app/src/lib/i18n/rules.it.ts); `cargo test -p spacerise-core
+rules` fails until it is there. If Italian is not your language, say so in the pull request
+and a maintainer will add it.
+
+## Translating the interface
+
+Interface texts are written in English in the code, inside `t("…")`; the Italian texts are in
+[`app/src/lib/i18n/it.ts`](app/src/lib/i18n/it.ts), keyed by the English text. After changing
+a text, run `npm run check:i18n` in `app/`: it lists the texts that have no translation. The
+command line stays in English.
 
 ## Code contributions
 

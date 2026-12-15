@@ -33,19 +33,22 @@ pub enum Category {
     Logs,
     /// Installers and disk images left in the Downloads folder.
     Downloads,
+    /// Data left behind by apps that are no longer installed.
+    Leftovers,
     /// Files already in the trash / recycle bin.
     Trash,
 }
 
 impl Category {
     /// Every category, in display order.
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 8] = [
         Category::SystemCache,
         Category::DevArtifacts,
         Category::PackageCache,
         Category::Docker,
         Category::Logs,
         Category::Downloads,
+        Category::Leftovers,
         Category::Trash,
     ];
 
@@ -58,6 +61,7 @@ impl Category {
             Category::Docker => "Docker",
             Category::Logs => "Logs & crash reports",
             Category::Downloads => "Old downloads",
+            Category::Leftovers => "App leftovers",
             Category::Trash => "Trash",
         }
     }
@@ -71,6 +75,7 @@ impl Category {
             Category::Docker => "docker",
             Category::Logs => "logs",
             Category::Downloads => "downloads",
+            Category::Leftovers => "leftovers",
             Category::Trash => "trash",
         }
     }
@@ -109,6 +114,9 @@ pub enum Provider {
     Trash,
     /// iOS simulators whose runtime is no longer installed (`xcrun simctl`).
     IosSimulators,
+    /// Data folders of apps that are no longer installed (see
+    /// [`crate::finders::leftovers`]). Its items are ordinary folders: they go to the trash.
+    AppLeftovers,
 }
 
 /// One cleaning rule, as written in a rule file.
@@ -458,6 +466,37 @@ impl PathVars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app shows rules in Italian too: every bundled rule needs an entry in
+    /// `app/src/lib/i18n/rules.it.ts`, and every startup suggestion a reason there.
+    #[test]
+    fn every_bundled_rule_has_an_italian_translation() {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/lib/i18n/rules.it.ts");
+        let Ok(italian) = std::fs::read_to_string(&app) else {
+            return; // The core crate built on its own, without the app.
+        };
+        for (name, text) in BUNDLED {
+            for rule in parse_rules(name, text).unwrap() {
+                assert!(
+                    italian.contains(&format!("\"{}\": {{", rule.id)),
+                    "rule {} has no Italian translation in {}",
+                    rule.id,
+                    app.display()
+                );
+            }
+        }
+        for line in include_str!("../../rules/startup.toml").lines() {
+            if let Some(name) = line.strip_prefix("name = ") {
+                let name = name.trim_matches('"');
+                let key_quoted = format!("\"{name}\":");
+                let key_plain = format!("  {name}:");
+                assert!(
+                    italian.contains(&key_quoted) || italian.contains(&key_plain),
+                    "startup suggestion {name:?} has no Italian reason"
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_bundled_rule_file_is_valid() {

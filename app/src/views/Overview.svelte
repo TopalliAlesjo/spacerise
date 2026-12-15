@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
@@ -25,7 +26,7 @@
   });
 
   async function chooseFolder() {
-    const picked = await open({ directory: true, multiple: false, title: "Choose a folder to scan" });
+    const picked = await open({ directory: true, multiple: false, title: t("Choose a folder to scan") });
     if (typeof picked === "string") startScan(picked);
   }
 
@@ -42,19 +43,19 @@
 
 <section class="page">
   <header>
-    <h1>Overview</h1>
-    <p class="muted">Pick a disk or folder to see what takes up space.</p>
+    <h1>{t("Overview")}</h1>
+    <p class="muted">{t("Pick a disk or folder to see what takes up space.")}</p>
   </header>
 
   <FdaBanner bind:status={fda} />
 
   {#if error}
-    <p class="error">Could not read disks: {error}</p>
+    <p class="error">{t("Could not read disks: {error}", { error: tb(error) })}</p>
   {/if}
 
-  <h2>Disks</h2>
+  <h2>{t("Disks")}</h2>
   {#if loading}
-    <p class="muted">Reading disks…</p>
+    <p class="muted">{t("Reading disks…")}</p>
   {:else}
     <div class="disks">
       {#each disks as disk (disk.mountPoint)}
@@ -63,43 +64,43 @@
             <Icon name="disk" size={22} />
             <div class="title">
               <strong>{disk.label}</strong>
-              <span class="muted mono">{disk.mountPoint} · {disk.fileSystem}{disk.removable ? " · removable" : ""}</span>
+              <span class="muted mono">{disk.mountPoint} · {disk.fileSystem}{disk.removable ? ` · ${t("removable")}` : ""}</span>
             </div>
           </div>
           <UsageBar used={disk.used} total={disk.total} />
           <div class="numbers">
-            <span><strong>{formatBytes(disk.used)}</strong> used ({formatPercent(disk.used, disk.total)})</span>
-            <span><strong>{formatBytes(disk.available)}</strong> free of {formatBytes(disk.total)}</span>
+            <span>{@html th("<strong>{used}</strong> used ({percent})", { used: formatBytes(disk.used), percent: formatPercent(disk.used, disk.total) })}</span>
+            <span>{@html th("<strong>{free}</strong> free of {total}", { free: formatBytes(disk.available), total: formatBytes(disk.total) })}</span>
           </div>
           <button
             class="btn primary"
             disabled={scanState.status === "scanning"}
             onclick={() => startScan(disk.scanRoot)}
           >
-            <Icon name="scan" size={16} /> Scan disk
+            <Icon name="scan" size={16} /> {t("Scan disk")}
           </button>
         </article>
       {:else}
-        <p class="muted">No disks found.</p>
+        <p class="muted">{t("No disks found.")}</p>
       {/each}
     </div>
   {/if}
 
-  <h2>Folders</h2>
+  <h2>{t("Folders")}</h2>
   <div class="folders">
     {#each quick as f (f.path)}
       <button class="btn" disabled={scanState.status === "scanning"} onclick={() => startScan(f.path)}>
         <Icon name="folder" size={16} />
-        {f.label}
+        {t(f.label)}
       </button>
     {/each}
     <button class="btn" disabled={scanState.status === "scanning"} onclick={chooseFolder}>
-      <Icon name="plus" size={16} /> Choose folder…
+      <Icon name="plus" size={16} /> {t("Choose folder…")}
     </button>
   </div>
   <label class="option">
     <input type="checkbox" bind:checked={scanState.crossFilesystems} />
-    Also scan other disks mounted inside the chosen folder
+    {t("Also scan other disks mounted inside the chosen folder")}
   </label>
 </section>
 
@@ -166,7 +167,7 @@
     color: var(--text-muted);
   }
 
-  .numbers strong {
+  .numbers :global(strong) {
     color: var(--text);
   }
 

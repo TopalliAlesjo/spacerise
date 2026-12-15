@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th, tn, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
   import Treemap from "../components/Treemap.svelte";
   import TypeBar from "../components/TypeBar.svelte";
@@ -9,7 +10,6 @@
     formatCount,
     formatDate,
     formatDuration,
-    formatPercent,
     formatSignedBytes,
     middleEllipsis,
     shortPath,
@@ -97,7 +97,7 @@
     const root = scanState.summary?.rootPath ?? "";
     const folder = hit.path.slice(0, Math.max(0, hit.path.length - hit.name.length - 1));
     const rel = folder.startsWith(root) ? folder.slice(root.length).replace(/^[\\/]/, "") : folder;
-    return rel || "(top level)";
+    return rel || t("(top level)");
   }
 
   // ── What changed since the previous scan ────────────────────────────────────
@@ -109,7 +109,7 @@
     try {
       const id = await api.findNode(change.path);
       if (id === null) {
-        changeError = "That folder is no longer in this scan.";
+        changeError = t("That folder is no longer in this scan.");
         return;
       }
       showChanges = false;
@@ -119,9 +119,14 @@
     }
   }
 
+  /** A share as a CSS width (always with a dot, whatever the interface language). */
+  function cssPercent(part: number, total: number): string {
+    return `${total > 0 ? Math.min(100, (part / total) * 100) : 0}%`;
+  }
+
   /** A folder size from a snapshot; 0 only means it was too small to be recorded. */
   function sizeOrUnder(size: number, threshold: number): string {
-    return size === 0 ? `under ${formatBytes(threshold)}` : formatBytes(size);
+    return size === 0 ? t("under {size}", { size: formatBytes(threshold) }) : formatBytes(size);
   }
 
   function relative(path: string): string {
@@ -191,40 +196,39 @@
   <section class="center">
     <div class="card progress">
       <div class="spinner" aria-hidden="true"></div>
-      <h2>Scanning</h2>
+      <h2>{t("Scanning")}</h2>
       <p class="mono path">{scanState.path}</p>
       {#if scanState.progress}
         <dl>
-          <div><dt>Files</dt><dd>{formatCount(scanState.progress.files)}</dd></div>
-          <div><dt>Folders</dt><dd>{formatCount(scanState.progress.dirs)}</dd></div>
-          <div><dt>Size</dt><dd>{formatBytes(scanState.progress.bytes)}</dd></div>
-          <div><dt>Time</dt><dd>{formatDuration(scanState.progress.elapsedMs)}</dd></div>
+          <div><dt>{t("Files")}</dt><dd>{formatCount(scanState.progress.files)}</dd></div>
+          <div><dt>{t("Folders")}</dt><dd>{formatCount(scanState.progress.dirs)}</dd></div>
+          <div><dt>{t("Size")}</dt><dd>{formatBytes(scanState.progress.bytes)}</dd></div>
+          <div><dt>{t("Time")}</dt><dd>{formatDuration(scanState.progress.elapsedMs)}</dd></div>
         </dl>
         {#if scanState.progress.current}
           <p class="current mono" title={scanState.progress.current}>
-            Reading {middleEllipsis(shortPath(scanState.progress.current, ui.home), 56)}
+            {t("Reading {path}", { path: middleEllipsis(shortPath(scanState.progress.current, ui.home), 56) })}
           </p>
         {/if}
       {/if}
       {#if waitingOnOs}
         <p class="hint">
           <Icon name="lock" size={14} />
-          macOS may be asking for permission to read a folder. Click <strong>Allow</strong> in the dialog; if you
-          don't, Spacerise skips that folder.
+          <span>{@html th("macOS may be asking for permission to read a folder. Click <strong>Allow</strong> in the dialog; if you don't, Spacerise skips that folder.")}</span>
         </p>
       {/if}
-      <button class="btn" onclick={cancelScan}>Cancel</button>
+      <button class="btn" onclick={cancelScan}>{t("Cancel")}</button>
     </div>
   </section>
 {:else if scanState.status === "error"}
   <section class="center">
     <div class="card progress">
       <Icon name="alert" size={28} />
-      <h2>The scan failed</h2>
-      <p class="muted">{scanState.error}</p>
+      <h2>{t("The scan failed")}</h2>
+      <p class="muted">{tb(scanState.error)}</p>
       <div class="row">
-        <button class="btn" onclick={() => (ui.view = "overview")}>Back</button>
-        <button class="btn primary" onclick={() => startScan(scanState.path)}>Try again</button>
+        <button class="btn" onclick={() => (ui.view = "overview")}>{t("Back")}</button>
+        <button class="btn primary" onclick={() => startScan(scanState.path)}>{t("Try again")}</button>
       </div>
     </div>
   </section>
@@ -235,8 +239,7 @@
       <div class="headline">
         <h1>{formatBytes(summary.root.size)}</h1>
         <span class="muted">
-          in {formatCount(summary.stats.files)} files · {formatCount(summary.stats.dirs)} folders · scanned in
-          {formatDuration(summary.stats.durationMs)}
+          {t("in {files} files · {dirs} folders · scanned in {time}", { files: formatCount(summary.stats.files), dirs: formatCount(summary.stats.dirs), time: formatDuration(summary.stats.durationMs) })}
         </span>
       </div>
       <div class="header-actions">
@@ -250,33 +253,33 @@
             onclick={() => (showChanges = !showChanges)}
           >
             <Icon name="trend" size={14} />
-            {Math.abs(delta) < 1e6 ? "No real change" : formatSignedBytes(delta)} since {formatAgo(summary.changes.since)}
+            {t(Math.abs(delta) < 1e6 ? "No real change since {when}" : "{delta} since {when}", { delta: formatSignedBytes(delta), when: formatAgo(summary.changes.since) })}
           </button>
         {/if}
-        <button class="btn" onclick={() => startScan(summary.rootPath)}>Rescan</button>
+        <button class="btn" onclick={() => startScan(summary.rootPath)}>{t("Rescan")}</button>
       </div>
     </header>
 
     {#if showChanges && summary.changes}
       {@const changes = summary.changes}
-      <div class="card changes" id="changes-panel" role="region" aria-label="What changed since the previous scan">
+      <div class="card changes" id="changes-panel" role="region" aria-label={t("What changed since the previous scan")}>
         <div class="changes-head">
           <div>
-            <strong>What changed since {formatDate(changes.since)}</strong>
+            <strong>{t("What changed since {date}", { date: formatDate(changes.since) })}</strong>
             <span class="muted small-text">{formatBytes(changes.before)} → {formatBytes(changes.after)}</span>
           </div>
-          <button class="btn small ghost" aria-label="Close" onclick={() => (showChanges = false)}>
+          <button class="btn small ghost" aria-label={t("Close")} onclick={() => (showChanges = false)}>
             <Icon name="x" size={14} />
           </button>
         </div>
         {#if changes.grew.length === 0 && changes.shrank.length === 0}
-          <p class="muted small-text">No folder grew or shrank by much.</p>
+          <p class="muted small-text">{t("No folder grew or shrank by much.")}</p>
         {:else}
           <div class="changes-cols">
             {#each [{ title: "Grew", list: changes.grew, cls: "up" }, { title: "Shrank", list: changes.shrank, cls: "down" }] as col (col.title)}
               {#if col.list.length > 0}
                 <div>
-                  <h3>{col.title}</h3>
+                  <h3>{t(col.title)}</h3>
                   <ul class="change-list">
                     {#each col.list as change (change.path)}
                       <li>
@@ -298,8 +301,7 @@
         {#if Math.abs(changes.unreadableAfter - changes.unreadableBefore) > Math.max(20, changes.unreadableBefore / 5)}
           <p class="muted small-text">
             <Icon name="lock" size={12} />
-            The earlier scan could not read {formatCount(changes.unreadableBefore)} items and this one
-            {formatCount(changes.unreadableAfter)}, so part of the difference is only what each scan could see.
+            {t("The earlier scan could not read {before} items and this one {after}, so part of the difference is only what each scan could see.", { before: formatCount(changes.unreadableBefore), after: formatCount(changes.unreadableAfter) })}
           </p>
         {/if}
         {#if changeError}<p class="muted small-text">{changeError}</p>{/if}
@@ -309,17 +311,17 @@
     {#if summary.permissionDenied > 0 || summary.stats.cloudOnly > 0}
       <div class="notes">
         {#if summary.permissionDenied > 0}
-          <span class="note warn"><Icon name="lock" size={14} /> {formatCount(summary.permissionDenied)} items could not be read and are not counted</span>
+          <span class="note warn"><Icon name="lock" size={14} /> {t("{count} items could not be read and are not counted", { count: formatCount(summary.permissionDenied) })}</span>
         {/if}
         {#if summary.stats.cloudOnly > 0}
-          <span class="note"><Icon name="cloud" size={14} /> {formatCount(summary.stats.cloudOnly)} cloud-only items (not downloaded)</span>
+          <span class="note"><Icon name="cloud" size={14} /> {t("{count} cloud-only items (not downloaded)", { count: formatCount(summary.stats.cloudOnly) })}</span>
         {/if}
       </div>
     {/if}
 
     {#if listing}
-      <nav class="crumbs" aria-label="Folder path">
-        <button class="btn small ghost" disabled={parentId === null} onclick={goUp} aria-label="Up one folder" title="Up one folder (Backspace)">
+      <nav class="crumbs" aria-label={t("Folder path")}>
+        <button class="btn small ghost" disabled={parentId === null} onclick={goUp} aria-label={t("Up one folder")} title={t("Up one folder (Backspace)")}>
           <Icon name="up" size={14} />
         </button>
         {#each listing.ancestry as crumb, i (crumb.id)}
@@ -344,8 +346,8 @@
             <Icon name="search" size={14} />
             <input
               type="search"
-              placeholder="Find by name, e.g. invoice or *.mp4"
-              aria-label="Find files and folders by name"
+              placeholder={t("Find by name, e.g. invoice or *.mp4")}
+              aria-label={t("Find files and folders by name")}
               bind:value={query}
               bind:this={searchInput}
               onkeydown={(e) => {
@@ -357,23 +359,23 @@
             {#if searching}
               <span aria-live="polite">
                 {#if search}
-                  {formatCount(search.total)} {search.total === 1 ? "match" : "matches"}{search.total > search.results.length ? `, ${formatCount(search.results.length)} largest shown` : ""}
+                  {tn(search.total, "{count} match", "{count} matches", { count: formatCount(search.total) })}{search.total > search.results.length ? t(", {count} largest shown", { count: formatCount(search.results.length) }) : ""}
                 {:else}
-                  Searching…
+                  {t("Searching…")}
                 {/if}
               </span>
-              <button class="link" onclick={() => (query = "")}>Clear</button>
+              <button class="link" onclick={() => (query = "")}>{t("Clear")}</button>
             {:else}
-              <span>{formatCount(listing.children.length + listing.omittedCount)} items</span>
+              <span>{t("{count} items", { count: formatCount(listing.children.length + listing.omittedCount) })}</span>
               <span>{formatBytes(listing.node.size)}</span>
             {/if}
           </div>
           {#if searching}
-            <ul aria-label="Search results">
+            <ul aria-label={t("Search results")}>
               {#if searchError}
-                <li class="omitted muted">{searchError}</li>
+                <li class="omitted muted">{tb(searchError)}</li>
               {:else if search && search.total === 0}
-                <li class="omitted muted">Nothing in this scan is named like “{query.trim()}”.</li>
+                <li class="omitted muted">{t("Nothing in this scan is named like “{query}”.", { query: query.trim() })}</li>
               {/if}
               {#each search?.results ?? [] as hit (hit.id)}
                 <li>
@@ -386,10 +388,10 @@
                     <span class="meta">
                       <span class="size">{formatBytes(hit.size)}</span>
                       <span class="share">
-                        <span class="share-fill" style:width={formatPercent(hit.size, summary.root.size)}></span>
+                        <span class="share-fill" style:width={cssPercent(hit.size, summary.root.size)}></span>
                       </span>
                       <span class="muted small">
-                        {hit.kind === "dir" ? `${formatCount(hit.files)} files` : formatDate(hit.mtime)}
+                        {hit.kind === "dir" ? t("{count} files", { count: formatCount(hit.files) }) : formatDate(hit.mtime)}
                       </span>
                     </span>
                   </button>
@@ -398,7 +400,7 @@
                       <Icon name="reveal" size={14} />
                     </button>
                     {#if onRemove}
-                      <button class="btn small ghost" title="Remove…" aria-label="Remove {hit.name}" onclick={() => onRemove?.(hit.path)}>
+                      <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: hit.name })} onclick={() => onRemove?.(hit.path)}>
                         <Icon name="trash" size={14} />
                       </button>
                     {/if}
@@ -414,23 +416,23 @@
                   class="row-main"
                   disabled={child.kind !== "dir" || !child.hasChildren}
                   onclick={() => open(child.id)}
-                  title={child.kind === "dir" ? "Open folder" : child.name}
+                  title={child.kind === "dir" ? t("Open folder") : child.name}
                 >
                   <span class="icon"><Icon name={child.kind === "dir" ? "folder" : "file"} size={16} /></span>
                   <span class="name-wrap">
                     <span class="name">{child.name}</span>
-                    {#if child.cloudOnly}<span class="badge neutral" title="Stored in the cloud, not on this disk">cloud</span>{/if}
-                    {#if child.mountPoint}<span class="badge neutral" title="Another disk mounted here; not scanned">other disk</span>{/if}
-                    {#if child.incomplete}<span class="badge review" title="Some items could not be read">partial</span>{/if}
-                    {#if child.hardlink}<span class="badge neutral" title="Hard link to a file counted elsewhere">hard link</span>{/if}
+                    {#if child.cloudOnly}<span class="badge neutral" title={t("Stored in the cloud, not on this disk")}>{t("cloud")}</span>{/if}
+                    {#if child.mountPoint}<span class="badge neutral" title={t("Another disk mounted here; not scanned")}>{t("other disk")}</span>{/if}
+                    {#if child.incomplete}<span class="badge review" title={t("Some items could not be read")}>{t("partial")}</span>{/if}
+                    {#if child.hardlink}<span class="badge neutral" title={t("Hard link to a file counted elsewhere")}>{t("hard link")}</span>{/if}
                   </span>
                   <span class="meta">
                     <span class="size">{formatBytes(child.size)}</span>
                     <span class="share">
-                      <span class="share-fill" style:width={formatPercent(child.size, listing.node.size)}></span>
+                      <span class="share-fill" style:width={cssPercent(child.size, listing.node.size)}></span>
                     </span>
                     <span class="muted small">
-                      {child.kind === "dir" ? `${formatCount(child.files)} files` : formatDate(child.mtime)}
+                      {child.kind === "dir" ? t("{count} files", { count: formatCount(child.files) }) : formatDate(child.mtime)}
                     </span>
                   </span>
                 </button>
@@ -439,7 +441,7 @@
                     <Icon name="reveal" size={14} />
                   </button>
                   {#if onRemove}
-                    <button class="btn small ghost" title="Remove…" aria-label="Remove {child.name}" onclick={() => remove(child)}>
+                    <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: child.name })} onclick={() => remove(child)}>
                       <Icon name="trash" size={14} />
                     </button>
                   {/if}
@@ -448,7 +450,7 @@
             {/each}
             {#if listing.omittedCount > 0}
               <li class="omitted muted">
-                … and {formatCount(listing.omittedCount)} smaller items ({formatBytes(listing.omittedSize)})
+                … {t("and {count} smaller items ({size})", { count: formatCount(listing.omittedCount), size: formatBytes(listing.omittedSize) })}
               </li>
             {/if}
           </ul>
@@ -456,16 +458,16 @@
         </div>
       </div>
     {:else if listError}
-      <p class="muted">{listError}</p>
+      <p class="muted">{tb(listError)}</p>
     {/if}
   </section>
 {:else}
   <section class="center">
     <div class="empty">
       <span class="empty-icon"><Icon name="scan" size={28} /></span>
-      <h2>No scan yet</h2>
-      <p class="muted">Scan a disk or a folder to see what takes up space, as a map and as a list.</p>
-      <button class="btn primary" onclick={() => (ui.view = "overview")}>Choose what to scan</button>
+      <h2>{t("No scan yet")}</h2>
+      <p class="muted">{t("Scan a disk or a folder to see what takes up space, as a map and as a list.")}</p>
+      <button class="btn primary" onclick={() => (ui.view = "overview")}>{t("Choose what to scan")}</button>
     </div>
   </section>
 {/if}

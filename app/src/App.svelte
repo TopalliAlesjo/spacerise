@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, tb } from "./lib/i18n.svelte";
   import Sidebar, { type NavItem } from "./components/Sidebar.svelte";
   import Overview from "./views/Overview.svelte";
   import ScanView from "./views/ScanView.svelte";
@@ -67,12 +68,12 @@
     {/if}
   </main>
   {#if preview.loading}
-    <div class="toast card" role="status">Checking items against the safety rules…</div>
+    <div class="toast card" role="status">{t("Checking items against the safety rules…")}</div>
   {/if}
   {#if preview.error}
     <div class="toast card error" role="alert">
-      {preview.error}
-      <button class="btn small ghost" onclick={() => (preview.error = "")}>Dismiss</button>
+      {tb(preview.error)}
+      <button class="btn small ghost" onclick={() => (preview.error = "")}>{t("Dismiss")}</button>
     </div>
   {/if}
   {#if !onboarded && ui.os}

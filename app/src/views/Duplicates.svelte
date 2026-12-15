@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { SvelteSet } from "svelte/reactivity";
   import Icon from "../components/Icon.svelte";
@@ -19,7 +20,7 @@
   });
 
   async function choose() {
-    const picked = await open({ directory: true, multiple: false, title: "Folder to search for duplicates" });
+    const picked = await open({ directory: true, multiple: false, title: t("Folder to search for duplicates") });
     if (typeof picked === "string") root = picked;
   }
 
@@ -70,23 +71,24 @@
   );
 
   function progressText(p: api.DuplicateProgress): string {
-    if (p.phase === "scan") return `Scanning… ${formatCount(p.done)} files`;
-    if (p.phase === "partial") return `Comparing… ${formatCount(p.done)} of ${formatCount(p.total)} files`;
-    return `Hashing… ${formatBytes(p.done)} of ${formatBytes(p.total)}`;
+    if (p.phase === "scan") return t("Scanning… {count} files", { count: formatCount(p.done) });
+    if (p.phase === "partial")
+      return t("Comparing… {done} of {total} files", { done: formatCount(p.done), total: formatCount(p.total) });
+    return t("Hashing… {done} of {total}", { done: formatBytes(p.done), total: formatBytes(p.total) });
   }
 </script>
 
 <section class="page">
   <header>
-    <h1>Duplicates</h1>
-    <p class="muted">Files with exactly the same content, confirmed with a BLAKE3 hash. Cloud-only files are never downloaded.</p>
+    <h1>{t("Duplicates")}</h1>
+    <p class="muted">{t("Files with exactly the same content, confirmed with a BLAKE3 hash. Cloud-only files are never downloaded.")}</p>
   </header>
 
   <div class="controls">
     <span class="mono root" title={root}>{shortPath(root, ui.home) || "—"}</span>
-    <button class="btn small" onclick={choose} disabled={running}><Icon name="folder" size={14} /> Change…</button>
+    <button class="btn small" onclick={choose} disabled={running}><Icon name="folder" size={14} /> {t("Change…")}</button>
     <label>
-      Larger than
+      {t("Larger than")}
       <select bind:value={minSize} disabled={running}>
         <option value={100e3}>100 kB</option>
         <option value={1e6}>1 MB</option>
@@ -95,37 +97,37 @@
       </select>
     </label>
     {#if running}
-      <button class="btn" onclick={() => api.cancelOperation()}>Cancel</button>
+      <button class="btn" onclick={() => api.cancelOperation()}>{t("Cancel")}</button>
     {:else}
-      <button class="btn primary" onclick={find} disabled={!root}>Find duplicates</button>
+      <button class="btn primary" onclick={find} disabled={!root}>{t("Find duplicates")}</button>
     {/if}
   </div>
 
-  {#if running}<p class="muted">{progress ? progressText(progress) : "Starting…"}</p>{/if}
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if running}<p class="muted">{progress ? progressText(progress) : t("Starting…")}</p>{/if}
+  {#if error}<p class="error">{tb(error)}</p>{/if}
 
   {#if report}
     <p class="muted small">
-      {formatCount(report.groups.length)} groups · {formatBytes(report.wasted)} could be freed · {formatCount(report.filesConsidered)} files checked in {formatDuration(report.durationMs)}
+      {t("{groups} groups · {wasted} could be freed · {files} files checked in {time}", { groups: formatCount(report.groups.length), wasted: formatBytes(report.wasted), files: formatCount(report.filesConsidered), time: formatDuration(report.durationMs) })}
     </p>
     {#if report.groups.length > 0}
       <div class="row-actions">
-        <button class="btn small" onclick={keepOldest}>Select all but the oldest copy</button>
-        <button class="btn small ghost" onclick={() => selected.clear()}>Clear selection</button>
+        <button class="btn small" onclick={keepOldest}>{t("Select all but the oldest copy")}</button>
+        <button class="btn small ghost" onclick={() => selected.clear()}>{t("Clear selection")}</button>
       </div>
       <div class="groups">
         {#each report.groups as group (group.hash + group.files[0].path)}
           <section class="card group">
             <h2>
               <span>{group.files.length} × {formatBytes(group.size)}</span>
-              <span class="muted small">{formatBytes(group.wasted)} wasted</span>
+              <span class="muted small">{t("{size} wasted", { size: formatBytes(group.wasted) })}</span>
             </h2>
             <ul>
               {#each group.files as file, i (file.path)}
                 <li>
-                  <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label="Select {file.path}" />
+                  <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
                   <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
-                  {#if i === 0}<span class="badge safe">oldest</span>{/if}
+                  {#if i === 0}<span class="badge safe">{t("oldest")}</span>{/if}
                   <span class="muted small">{formatDate(file.mtime)}</span>
                   <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => api.revealPath(file.path)}>
                     <Icon name="reveal" size={14} />
@@ -138,11 +140,11 @@
       </div>
       <div class="bar card">
         <span>
-          <strong>{selected.size}</strong> selected · <strong>{formatBytes(selectedSize)}</strong>
-          {#if allCopiesSelected}<span class="warn"> · keep at least one copy of each file</span>{/if}
+          {@html th("<strong>{count}</strong> selected · <strong>{size}</strong>", { count: selected.size, size: formatBytes(selectedSize) })}
+          {#if allCopiesSelected}<span class="warn"> · {t("keep at least one copy of each file")}</span>{/if}
         </span>
         <button class="btn primary" disabled={selected.size === 0 || allCopiesSelected} onclick={() => reviewPaths([...selected])}>
-          Review & remove…
+          {t("Review & remove…")}
         </button>
       </div>
     {/if}

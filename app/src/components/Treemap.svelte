@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, tb } from "../lib/i18n.svelte";
   // Interactive treemap drawn on a canvas: fast with thousands of rectangles.
   // Keyboard: arrows move between the top-level blocks, Enter opens a folder, Backspace goes
   // up. Screen readers get the blocks as a listbox (hidden options + aria-activedescendant).
@@ -145,7 +146,7 @@
         ctx.stroke();
       }
 
-      const label = node.data.name;
+      const label = node.data.id === null ? tb(node.data.name) : node.data.name;
       const sizeText = formatBytes(node.value ?? 0);
       if (isGroup && w > 50) {
         ctx.fillStyle = text;
@@ -286,7 +287,7 @@
   bind:this={container}
   role="listbox"
   tabindex="0"
-  aria-label="Treemap of the current folder. Arrow keys move between blocks, Enter opens a folder, Backspace goes up."
+  aria-label={t("Treemap of the current folder. Arrow keys move between blocks, Enter opens a folder, Backspace goes up.")}
   aria-activedescendant={focused >= 0 && tops[focused] ? `treemap-item-${focused}` : undefined}
   onkeydown={onKeydown}
   onfocus={() => {
@@ -298,19 +299,19 @@
   <canvas bind:this={canvas} style:width="{width}px" style:height="{height}px" aria-hidden="true"></canvas>
   {#if shown}
     <div class="tooltip" style:left="{tooltipLeft}px" style:top="{tooltipTop}px">
-      <strong>{shown.data.name}</strong>
-      <span>{formatBytes(shown.value ?? 0)}{shown.data.kind === "dir" ? " · folder" : ""}</span>
+      <strong>{shown.data.id === null ? tb(shown.data.name) : shown.data.name}</strong>
+      <span>{formatBytes(shown.value ?? 0)}{shown.data.kind === "dir" ? ` · ${t("folder")}` : ""}</span>
     </div>
   {/if}
   <ul class="sr-only">
     {#each tops as top, i (i)}
       <li id="treemap-item-{i}" role="option" aria-selected={i === focused}>
-        {top.data.name}, {formatBytes(top.value ?? 0)}{top.data.kind === "dir" ? ", folder" : ""}
+        {top.data.id === null ? tb(top.data.name) : top.data.name}, {formatBytes(top.value ?? 0)}{top.data.kind === "dir" ? `, ${t("folder")}` : ""}
       </li>
     {/each}
   </ul>
   {#if data && (data.children?.length ?? 0) === 0}
-    <p class="empty muted">Nothing to show here.</p>
+    <p class="empty muted">{t("Nothing to show here.")}</p>
   {/if}
 </div>
 

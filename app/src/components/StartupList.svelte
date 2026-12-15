@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { startupReason, t, th, tn, tb } from "../lib/i18n.svelte";
   // Programs that start by themselves: suggestions, an on/off switch per program
   // (reversible, never uninstalls), and "Stop now".
   import Icon from "./Icon.svelte";
@@ -44,8 +45,8 @@
       const turningOff = item.enabled;
       await api.setStartupEnabled(item.id, !turningOff, turningOff);
       message = turningOff
-        ? `${item.name} will no longer start by itself${item.running ? " and was stopped" : ""}.`
-        : `${item.name} will start by itself again.`;
+        ? t(item.running ? "{name} will no longer start by itself and was stopped." : "{name} will no longer start by itself.", { name: item.name })
+        : t("{name} will start by itself again.", { name: item.name });
       await load();
     } catch (e) {
       error = api.errorMessage(e);
@@ -59,7 +60,7 @@
     message = "";
     try {
       await api.stopStartupItem(item.id);
-      message = `${item.name} was stopped. It may start again next time unless you turn it off.`;
+      message = t("{name} was stopped. It may start again next time unless you turn it off.", { name: item.name });
       setTimeout(load, 1000);
     } catch (e) {
       error = api.errorMessage(e);
@@ -83,32 +84,32 @@
       }
     }
     busy = null;
-    message = `${done} program${done === 1 ? "" : "s"} will no longer start by themselves.`;
+    message = tn(done, "{count} program will no longer start by itself.", "{count} programs will no longer start by themselves.", { count: done });
     await load();
   }
 </script>
 
-{#if error}<p class="error">{error}</p>{/if}
+{#if error}<p class="error">{tb(error)}</p>{/if}
 {#if message}<p class="note" role="status"><Icon name="check" size={14} /> {message}</p>{/if}
 
 {#if items === null}
-  <p class="muted">Looking for programs that start by themselves…</p>
+  <p class="muted">{t("Looking for programs that start by themselves…")}</p>
 {:else if items.length === 0}
   <div class="card empty">
     <span class="empty-icon"><Icon name="check" size={24} /></span>
-    <p><strong>Nothing starts by itself</strong> for your user, apart from the system.</p>
+    <p>{@html th("<strong>Nothing starts by itself</strong> for your user, apart from the system.")}</p>
   </div>
 {:else}
   <div class="card summary">
     <div>
-      <strong>{enabledCount} program{enabledCount === 1 ? "" : "s"}</strong> start by themselves.
+      {@html th(enabledCount === 1 ? "<strong>{count} program</strong> starts by itself." : "<strong>{count} programs</strong> start by themselves.", { count: enabledCount })}
       {#if suggested.length > 0}
-        <span class="muted">{suggested.length} of them are usually not needed all the time.</span>
+        <span class="muted">{t("{count} of them are usually not needed all the time.", { count: suggested.length })}</span>
       {/if}
     </div>
     {#if safeSuggested.length > 0}
       <button class="btn primary small" onclick={() => (confirmBulk = true)} disabled={busy !== null}>
-        Turn off {safeSuggested.length} suggested
+        {t("Turn off {count} suggested", { count: safeSuggested.length })}
       </button>
     {/if}
   </div>
@@ -119,36 +120,36 @@
         <div class="main">
           <div class="title">
             <span class="name">{item.name}</span>
-            <span class="badge neutral">{api.STARTUP_KIND_LABELS[item.kind]}</span>
+            <span class="badge neutral">{t(api.STARTUP_KIND_LABELS[item.kind])}</span>
             {#if item.suggestion}
               <span class="badge {item.suggestion.risk}">
-                {item.suggestion.risk === "safe" ? "Not needed by most" : "Review"}
+                {t(item.suggestion.risk === "safe" ? "Not needed by most" : "Review")}
               </span>
             {/if}
           </div>
           {#if item.suggestion}
-            <p class="muted small">{item.suggestion.reason}</p>
+            <p class="muted small">{startupReason(item.suggestion.name, item.suggestion.reason)}</p>
           {:else if item.note}
-            <p class="muted small"><Icon name="lock" size={12} /> {item.note}</p>
+            <p class="muted small"><Icon name="lock" size={12} /> {tb(item.note)}</p>
           {:else}
             <p class="muted small mono command" title={item.command}>{item.command}</p>
           {/if}
         </div>
         <span class="mem">
-          {#if item.running}<span class="dot" aria-hidden="true"></span>{formatBytes(item.memory)}{:else}<span class="muted small">not running</span>{/if}
+          {#if item.running}<span class="dot" aria-hidden="true"></span>{formatBytes(item.memory)}{:else}<span class="muted small">{t("not running")}</span>{/if}
         </span>
         <span class="actions">
           {#if item.running && item.canChange}
-            <button class="btn small ghost" disabled={busy === item.id} onclick={() => stopNow(item)}>Stop now</button>
+            <button class="btn small ghost" disabled={busy === item.id} onclick={() => stopNow(item)}>{t("Stop now")}</button>
           {/if}
-          <label class="switch" title={item.canChange ? "Starts automatically" : (item.note ?? "")}>
+          <label class="switch" title={item.canChange ? t("Starts automatically") : tb(item.note ?? "")}>
             <input
               type="checkbox"
               role="switch"
               checked={item.enabled}
               disabled={!item.canChange || busy !== null}
               onchange={() => toggle(item)}
-              aria-label="{item.name} starts automatically"
+              aria-label={t("{name} starts automatically", { name: item.name })}
             />
             <span class="track" aria-hidden="true"><span class="thumb"></span></span>
           </label>
@@ -158,29 +159,28 @@
   </ul>
   {#if hiddenCount > 0 || showAll}
     <button class="btn small ghost more" onclick={() => (showAll = !showAll)}>
-      {showAll ? "Show suggested and running only" : `Show ${hiddenCount} more`}
+      {showAll ? t("Show suggested and running only") : t("Show {count} more", { count: hiddenCount })}
     </button>
   {/if}
   <p class="muted small explain">
     <Icon name="shield" size={14} />
-    Turning a program off only stops it from starting by itself: nothing is uninstalled, and you can turn it back on
-    here at any time. System components are never changed.
+    {t("Turning a program off only stops it from starting by itself: nothing is uninstalled, and you can turn it back on here at any time. System components are never changed.")}
   </p>
 {/if}
 
 {#if confirmBulk}
   <dialog bind:this={dialog} onclose={() => (confirmBulk = false)} aria-labelledby="bulk-title">
     <div class="sheet">
-      <h2 id="bulk-title">Turn off {safeSuggested.length} program{safeSuggested.length === 1 ? "" : "s"}?</h2>
-      <p class="muted">They will stop now and no longer start by themselves. You can turn each one back on here.</p>
+      <h2 id="bulk-title">{tn(safeSuggested.length, "Turn off {count} program?", "Turn off {count} programs?", { count: safeSuggested.length })}</h2>
+      <p class="muted">{t("They will stop now and no longer start by themselves. You can turn each one back on here.")}</p>
       <ul class="bulk">
         {#each safeSuggested as item (item.id)}
-          <li><strong>{item.name}</strong> <span class="muted small">— {item.suggestion?.reason}</span></li>
+          <li><strong>{item.name}</strong> <span class="muted small">— {item.suggestion ? startupReason(item.suggestion.name, item.suggestion.reason) : ""}</span></li>
         {/each}
       </ul>
       <div class="dialog-actions">
-        <button class="btn" onclick={() => dialog?.close()}>Cancel</button>
-        <button class="btn primary" onclick={turnOffSafe}>Turn off</button>
+        <button class="btn" onclick={() => dialog?.close()}>{t("Cancel")}</button>
+        <button class="btn primary" onclick={turnOffSafe}>{t("Turn off")}</button>
       </div>
     </div>
   </dialog>

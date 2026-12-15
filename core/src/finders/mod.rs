@@ -4,6 +4,7 @@
 //! preview as everything else, with [`crate::safety::Origin::User`].
 
 pub mod duplicates;
+pub mod leftovers;
 pub mod types;
 
 use std::path::{Path, PathBuf};

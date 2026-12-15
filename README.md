@@ -22,7 +22,7 @@
 ---
 
 Spacerise is a free, open-source disk cleaner for **macOS, Windows and Linux**, with a
-desktop app and a command-line tool built on the same Rust engine.
+desktop app (in English and Italian) and a command-line tool built on the same Rust engine.
 
 - **See** what takes up space with an interactive treemap and a sortable list. It scans
   a million files in about two seconds on a modern SSD. Find anything by name, and see what
@@ -32,6 +32,8 @@ desktop app and a command-line tool built on the same Rust engine.
   duplicates.
 - **Free** space knowing exactly what will happen. Files go to the trash, every clean is
   previewed, and system folders are never touched.
+- **Clean up after uninstalled apps:** find the data folders that apps left behind when you
+  removed them, conservatively (nothing of an app that is still installed).
 - **Free memory** the honest way: see which apps use your RAM and quit the ones you don't
   need, gracefully, so they can still ask you to save (macOS and Windows). Turn off programs
   that start by themselves (Xbox Game Bar, updaters, chat apps, ...), reversibly.
@@ -109,8 +111,9 @@ tests are in [`core/tests/safety.rs`](core/tests/safety.rs).
 Spacerise works **100% offline**. It has **no telemetry, no analytics, no crash reporting
 and no update checks**, and it sends **no data** to any server. Besides opening Finder,
 Explorer or System Settings when you click a button that says so, the only programs it ever
-starts are Docker and Xcode's `simctl` (to ask them about their own data) and the system's own
-tools to turn startup programs off or stop them (`launchctl`, `systemctl --user`, `taskkill`).
+starts are Docker and Xcode's `simctl` (to ask them about their own data), Spotlight's `mdfind`
+on macOS (to list the installed apps when looking for leftovers) and the system's own tools to
+turn startup programs off or stop them (`launchctl`, `systemctl --user`, `taskkill`).
 To show what changed between scans it keeps the sizes of the larger folders on your computer;
 this can be turned off and deleted in Settings.
 
@@ -146,6 +149,7 @@ are not run in a terminal, and `--permanent` to skip the trash.
 | Docker | unused images, stopped containers, build cache, unused volumes (via `docker system df`) |
 | Logs | old app logs and crash reports |
 | Old downloads | installers left in Downloads for more than 14 days (`.dmg`, `.pkg`, `.msi`, setup `.exe`, `.deb`, `.rpm`) |
+| App leftovers | data of apps that are no longer installed: `~/Library/Containers` and Application Support on macOS, unused AppData folders on Windows, Flatpak and Snap data on Linux |
 | Trash | size of the trash, with an option to empty it |
 
 Plus **large files** (any size threshold), **old files** in Downloads and Desktop, and

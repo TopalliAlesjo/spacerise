@@ -343,3 +343,32 @@ finder, where the user picks them one by one.
 The space map can search the scanned tree by name: plain text matches anywhere in the name,
 ignoring ASCII letter case; `*` and `?` match the whole name with the file system's usual case
 rule. The search runs over the scan in memory (no disk access) and lists the 200 largest matches.
+
+## D46 — Leftovers of uninstalled apps
+
+Leftovers are offered only when Spacerise is confident the app is gone, and always as Review.
+On macOS a folder named after a bundle id (`com.vendor.App`) in Containers, Application Support,
+HTTPStorages, WebKit or Saved Application State is a leftover when no installed app has that id,
+belongs to it (extensions, helpers) or comes from the same vendor (`com.vendor`), because apps of
+one vendor often share data. Installed apps come from Spotlight (`mdfind`), the usual app folders,
+running programs and installed launch agents. Application Support folders named after an app
+(`Slack`) also need 180 days without use and no installed app, program or command with a similar
+name; lower-case names (system services) and Apple folders are never offered. On Windows only
+AppData folders that match nothing in the uninstall list, Program Files, the Start menu, running
+programs or `PATH`, and were not used for 180 days, are offered; folders on `PATH` and known tool
+and system folders are skipped. On Linux only Flatpak (`~/.var/app`) and Snap (`~/snap`) data of
+apps that are no longer installed. Preferences files are left alone (tiny, and too often written
+by helpers that have no app). Leftovers are deduplicated last: a folder another rule explains is
+offered by that rule. They go to the trash and through the safety guard like every rule item.
+
+## D47 — Languages
+
+The interface is in English and Italian. English texts are the keys (`t("Scan disk")`), so the
+code stays readable and a missing translation falls back to English. Texts that come from the
+engine (reasons an item was skipped, notes, provider labels) are translated in the app by exact
+match and a few patterns; the engine and the command line stay in English, which keeps logs,
+JSON output and bug reports in one language. The language follows the system unless chosen in
+Settings, and is stored in the app's local storage. `npm run check:i18n` (run by CI) fails when an
+interface text has no Italian translation, and a core test fails when a bundled rule or startup
+suggestion has none. Numbers and dates use the language's format; CSS widths never do.
+

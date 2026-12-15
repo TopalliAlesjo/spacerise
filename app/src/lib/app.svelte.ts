@@ -1,5 +1,6 @@
 // Global UI state shared by views. Svelte 5 runes in a module.
 import * as api from "./api";
+import { t } from "./i18n.svelte";
 
 export type View = "overview" | "scan" | "clean" | "large" | "duplicates" | "memory" | "history" | "settings";
 export type Theme = "system" | "light" | "dark";
@@ -14,9 +15,9 @@ export const ui = $state({
 
 /** "Show in Finder" / "Show in Explorer" / "Show in folder", depending on the OS. */
 export function revealLabel(): string {
-  if (ui.os === "macos") return "Show in Finder";
-  if (ui.os === "windows") return "Show in Explorer";
-  return "Show in folder";
+  if (ui.os === "macos") return t("Show in Finder");
+  if (ui.os === "windows") return t("Show in Explorer");
+  return t("Show in folder");
 }
 
 export function setTheme(theme: Theme) {

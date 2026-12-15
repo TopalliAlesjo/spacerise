@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   // Selectable list of files with size, date and "show in file manager".
   import type { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
@@ -33,16 +34,16 @@
 
 <div class="card table">
   <div class="head">
-    <input type="checkbox" checked={allSelected} onchange={toggleAll} aria-label="Select all files" />
-    <span>File</span>
-    <span class="num">Size</span>
+    <input type="checkbox" checked={allSelected} onchange={toggleAll} aria-label={t("Select all files")} />
+    <span>{t("File")}</span>
+    <span class="num">{t("Size")}</span>
     <span class="num">{dateLabel}</span>
     <span></span>
   </div>
   <ul>
     {#each files as file (file.path)}
       <li>
-        <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label="Select {file.path}" />
+        <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
         <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
         <span class="num strong">{formatBytes(file.size)}</span>
         <span class="num muted">{formatDate(dateOf(file))}</span>

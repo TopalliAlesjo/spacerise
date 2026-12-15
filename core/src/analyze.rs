@@ -203,7 +203,13 @@ where
             report(&rule.name, done, 0);
         }
         let mut protected = 0;
-        let finding = if let Some(provider) = rule.provider {
+        let finding = if rule.provider == Some(Provider::AppLeftovers) {
+            if !options.providers {
+                continue;
+            }
+            let (items, skipped) = leftover_items(rule, options, cancel, &mut protected)?;
+            finding_from(rule, items, None, (skipped, protected))
+        } else if let Some(provider) = rule.provider {
             if !options.providers {
                 continue;
             }
@@ -251,6 +257,34 @@ where
         findings,
         duration_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Leftovers of uninstalled apps, measured like rule paths, each with its own age limit.
+fn leftover_items(
+    rule: &Rule,
+    options: &AnalyzeOptions,
+    cancel: &CancelToken,
+    protected: &mut usize,
+) -> Result<(Vec<Item>, usize)> {
+    let mut items = Vec::new();
+    let mut skipped = 0;
+    for leftover in crate::finders::leftovers::find() {
+        cancel.check()?;
+        if let Some(guard) = &options.guard
+            && guard.approve(&leftover.path, None, Origin::Rule).is_err()
+        {
+            *protected += 1;
+            continue;
+        }
+        let aged = Rule {
+            min_age_days: rule.min_age_days.max(leftover.min_age_days),
+            ..rule.clone()
+        };
+        let (found, recent) = measure_items(&aged, vec![leftover.path], options.now, cancel)?;
+        items.extend(found);
+        skipped += recent;
+    }
+    Ok((items, skipped))
 }
 
 fn finding_from(
@@ -315,6 +349,8 @@ fn provider_items(
                 )]
             })
         }),
+        // Handled by `leftover_items`: its items are folders, not provider operations.
+        Provider::AppLeftovers => None,
         Provider::IosSimulators => simulators::analyze(cancel)?.and_then(|u| {
             (!u.devices.is_empty()).then(|| {
                 vec![provider_item(
@@ -444,7 +480,11 @@ fn measure_items(
 
 /// Specificity used to decide which rule owns a path claimed by several.
 fn rank(rule: &Rule) -> u8 {
-    if rule.provider.is_some() {
+    // Leftovers come last: a folder another rule explains (a cache, a package store) is
+    // offered by that rule, never as a leftover.
+    if rule.provider == Some(Provider::AppLeftovers) {
+        4
+    } else if rule.provider.is_some() {
         0
     } else if rule.paths.iter().any(|p| glob::has_wildcard(p)) {
         3
@@ -674,5 +714,67 @@ mod tests {
             "#,
         );
         assert!(rank(&rules[1]) < rank(&rules[0]));
+    }
+
+    #[test]
+    fn leftovers_never_claim_what_another_rule_explains() {
+        let rules = rule_set(
+            r#"
+            [[rule]]
+            id = "t.cache"
+            name = "c"
+            description = "d"
+            category = "system-cache"
+            risk = "safe"
+            paths = ["{cache}/*"]
+
+            [[rule]]
+            id = "t.left"
+            name = "l"
+            description = "d"
+            category = "leftovers"
+            risk = "review"
+            provider = "app-leftovers"
+            "#,
+        );
+        let item = |rule: &Rule, path: &str| Item {
+            label: path.into(),
+            action: Action::Delete {
+                path: PathBuf::from(path),
+                fingerprint: Fingerprint {
+                    kind: crate::scan::NodeKind::Dir,
+                    mtime: None,
+                    len: None,
+                },
+            },
+            size: 10,
+            files: 1,
+            newest_mtime: None,
+            risk: rule.risk,
+            permanent: false,
+            rule_id: rule.id.clone(),
+            category: rule.category,
+        };
+        // The leftover is listed first; the cache rule still keeps the path.
+        let mut findings = vec![
+            finding_from(
+                &rules[1],
+                vec![item(&rules[1], "/c/npm-cache"), item(&rules[1], "/c/Gone")],
+                None,
+                (0, 0),
+            )
+            .unwrap(),
+            finding_from(
+                &rules[0],
+                vec![item(&rules[0], "/c/npm-cache")],
+                None,
+                (0, 0),
+            )
+            .unwrap(),
+        ];
+        dedupe(&mut findings);
+        assert_eq!(findings[0].items.len(), 1);
+        assert_eq!(findings[0].items[0].label, "/c/Gone");
+        assert_eq!(findings[1].items.len(), 1);
     }
 }

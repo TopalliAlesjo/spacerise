@@ -158,6 +158,7 @@ export type Category =
   | "docker"
   | "logs"
   | "downloads"
+  | "leftovers"
   | "trash";
 export type Risk = "safe" | "review" | "caution";
 
@@ -168,6 +169,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   docker: "Docker",
   logs: "Logs & crash reports",
   downloads: "Old downloads",
+  leftovers: "App leftovers",
   trash: "Trash",
 };
 

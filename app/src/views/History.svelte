@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "../lib/api";
   import { formatBytes, formatDateTime, shortPath } from "../lib/format";
@@ -23,6 +24,13 @@
     dryRun: "Dry run",
   };
 
+  const OUTCOME_LABEL: Record<string, string> = {
+    trashed: "Moved to trash",
+    deleted: "Deleted",
+    skipped: "Skipped",
+    failed: "Failed",
+  };
+
   const totalFreed = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + r.freedBytes, 0));
 
   function toggle(i: number) {
@@ -34,31 +42,31 @@
 <section class="page">
   <header>
     <div>
-      <h1>History</h1>
-      <p class="muted">Every clean is logged on this computer only: what, when and how much.</p>
+      <h1>{t("History")}</h1>
+      <p class="muted">{t("Every clean is logged on this computer only: what, when and how much.")}</p>
     </div>
     {#if records.length > 0}
       <div class="total">
-        <span class="muted">Freed so far</span>
+        <span class="muted">{t("Freed so far")}</span>
         <strong>{formatBytes(totalFreed)}</strong>
       </div>
     {/if}
   </header>
 
   {#if loading}
-    <p class="muted">Loading…</p>
+    <p class="muted">{t("Loading…")}</p>
   {:else if error}
-    <p class="error">{error}</p>
+    <p class="error">{tb(error)}</p>
   {:else if records.length === 0}
-    <div class="card empty"><p class="muted">No cleans yet.</p></div>
+    <div class="card empty"><p class="muted">{t("No cleans yet.")}</p></div>
   {:else}
     <ul class="card records">
       {#each records as record, i (record.startedAt + ":" + i)}
         <li>
           <button class="summary" onclick={() => toggle(i)} aria-expanded={open.has(i)}>
             <span class="when">{formatDateTime(record.startedAt)}</span>
-            <span class="badge {record.mode === 'permanent' ? 'caution' : 'neutral'}">{MODE_LABEL[record.mode]}</span>
-            <span class="muted">{record.cleaned} items{record.failed ? ` · ${record.failed} failed` : ""} · {record.source}</span>
+            <span class="badge {record.mode === 'permanent' ? 'caution' : 'neutral'}">{t(MODE_LABEL[record.mode])}</span>
+            <span class="muted">{tn(record.cleaned, "{count} item", "{count} items", { count: record.cleaned })}{record.failed ? ` · ${t("{count} failed", { count: record.failed })}` : ""} · {tb(record.source)}</span>
             <span class="freed">{formatBytes(record.freedBytes)}</span>
           </button>
           {#if open.has(i)}
@@ -66,7 +74,7 @@
               {#each record.results as r, j (j)}
                 <li>
                   <span class="mono path">{shortPath(r.label, ui.home)}</span>
-                  <span class="muted small">{r.outcome.status}</span>
+                  <span class="muted small">{t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
                   <span class="small">{formatBytes(r.size)}</span>
                 </li>
               {/each}

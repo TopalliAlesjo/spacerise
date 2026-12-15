@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th } from "../lib/i18n.svelte";
   // One-line notice when Full Disk Access is off (macOS). Expandable steps, dismissible.
   import Icon from "./Icon.svelte";
   import { openFullDiskAccessSettings, fullDiskAccess, type AccessStatus } from "../lib/api";
@@ -29,22 +30,22 @@
     <div class="line">
       <Icon name="lock" size={16} />
       <span class="text">
-        <strong>Full Disk Access is off.</strong>
-        <span class="muted">Some folders (Mail, Safari, the Trash) are not counted.</span>
+        <strong>{t("Full Disk Access is off.")}</strong>
+        <span class="muted">{t("Some folders (Mail, Safari, the Trash) are not counted.")}</span>
       </span>
-      <button class="btn small" onclick={() => openFullDiskAccessSettings()}>Turn on…</button>
+      <button class="btn small" onclick={() => openFullDiskAccessSettings()}>{t("Turn on…")}</button>
       <button class="btn small ghost" onclick={() => (showSteps = !showSteps)} aria-expanded={showSteps}>
-        {showSteps ? "Hide" : "How?"}
+        {showSteps ? t("Hide") : t("How?")}
       </button>
-      <button class="btn small ghost close" onclick={dismiss} aria-label="Dismiss">
+      <button class="btn small ghost close" onclick={dismiss} aria-label={t("Dismiss")}>
         <Icon name="x" size={14} />
       </button>
     </div>
     {#if showSteps}
       <ol>
-        <li>Click <em>Turn on…</em> to open System Settings › Privacy & Security › Full Disk Access.</li>
-        <li>Turn on <strong>Spacerise</strong>. If it is not listed, click <strong>+</strong> and choose it in Applications.</li>
-        <li>Come back here: this notice updates by itself. Spacerise only reads sizes and never changes anything without asking.</li>
+        <li>{@html th("Click <em>Turn on…</em> to open System Settings › Privacy & Security › Full Disk Access.")}</li>
+        <li>{@html th("Turn on <strong>Spacerise</strong>. If it is not listed, click <strong>+</strong> and choose it in Applications.")}</li>
+        <li>{t("Come back here: this notice updates by itself. Spacerise only reads sizes and never changes anything without asking.")}</li>
       </ol>
     {/if}
   </div>

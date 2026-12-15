@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, th, tn, tb } from "../lib/i18n.svelte";
   // Mandatory preview before any clean: exact items, sizes, what is skipped and why,
   // and an explicit choice between the trash (default) and permanent deletion.
   import Icon from "./Icon.svelte";
@@ -34,7 +35,10 @@
   let showRefused = $state(false);
 
   const needsConfirm = $derived(mode === "permanent" || view.permanentBytes > 0);
-  const confirmed = $derived(typed.trim().toUpperCase() === "DELETE");
+  /** The word to type for permanent deletion, in the interface language ("DELETE" always works). */
+  const confirmWord = $derived(t("DELETE"));
+  const confirmed = $derived(["DELETE", confirmWord].includes(typed.trim().toUpperCase()));
+  const OUTCOME_LABEL: Record<string, string> = { trashed: "Moved to trash", deleted: "Deleted", skipped: "Skipped", failed: "Failed" };
   const canRun = $derived(view.entries.length > 0 && (mode === "trash" || confirmed));
 
   $effect(() => {
@@ -70,7 +74,7 @@
     try {
       forcedPlan = await api.forcePlan(view.planId);
     } catch (e) {
-      error = api.errorMessage(e);
+      error = tb(api.errorMessage(e));
       return;
     }
     // The confirmation above stands in for typing DELETE when deleting permanently.
@@ -111,21 +115,21 @@
   }
 
   function label(entry: { label: string; action: api.Action } | api.EntryResult): string {
-    return shortPath(entry.label, ui.home);
+    return tb(shortPath(entry.label, ui.home));
   }
 </script>
 
 <dialog bind:this={dialog} onclose={onClose} aria-labelledby="preview-title">
   <div class="sheet">
     {#if report}
-      <h2 id="preview-title">{report.mode === "dryRun" ? "Dry run finished" : "Done"}</h2>
+      <h2 id="preview-title">{t(report.mode === "dryRun" ? "Dry run finished" : "Done")}</h2>
       {#if report.mode === "dryRun"}
-        <p>Nothing was changed. Cleaning would free <strong>{formatBytes(view.totalBytes)}</strong>.</p>
+        <p>{@html th("Nothing was changed. Cleaning would free <strong>{size}</strong>.", { size: formatBytes(view.totalBytes) })}</p>
       {:else}
-        <p class="big">{formatBytes(report.freedBytes)} freed</p>
+        <p class="big">{t("{size} freed", { size: formatBytes(report.freedBytes) })}</p>
         <p class="muted">
-          {report.cleaned} cleaned · {report.skipped} skipped · {report.failed} failed
-          {#if report.mode === "trash" && report.cleaned > 0}· items are in the trash and can be restored{/if}
+          {t("{cleaned} cleaned · {skipped} skipped · {failed} failed", { cleaned: report.cleaned, skipped: report.skipped, failed: report.failed })}
+          {#if report.mode === "trash" && report.cleaned > 0}· {t("items are in the trash and can be restored")}{/if}
         </p>
       {/if}
       {@const problems = report.results.filter((r) => r.outcome.status === "failed" || (r.outcome.status === "skipped" && report?.mode !== "dryRun"))}
@@ -135,24 +139,23 @@
             <li>
               <div class="row">
                 <span class="mono path">{label(r)}</span>
-                <span class="badge {r.outcome.status === 'failed' ? 'caution' : 'review'}">{r.outcome.status}</span>
+                <span class="badge {r.outcome.status === 'failed' ? 'caution' : 'review'}">{t(OUTCOME_LABEL[r.outcome.status])}</span>
               </div>
-              <span class="muted small">{r.outcome.status === "failed" ? r.outcome.error : r.outcome.status === "skipped" ? r.outcome.reason : ""}</span>
+              <span class="muted small">{tb(r.outcome.status === "failed" ? r.outcome.error : r.outcome.status === "skipped" ? r.outcome.reason : "")}</span>
             </li>
           {/each}
         </ul>
       {/if}
       <div class="actions">
         {#if report.mode === "dryRun"}
-          <button class="btn" onclick={() => (report = null)}>Back to review</button>
+          <button class="btn" onclick={() => (report = null)}>{t("Back to review")}</button>
         {/if}
-        <button class="btn primary" onclick={close}>Close</button>
+        <button class="btn primary" onclick={close}>{t("Close")}</button>
       </div>
     {:else}
-      <h2 id="preview-title">Review before cleaning</h2>
+      <h2 id="preview-title">{t("Review before cleaning")}</h2>
       <p class="muted">
-        {formatCount(view.entries.length)} items · <strong>{formatBytes(view.totalBytes)}</strong>. Check the list: only these
-        exact paths will be touched.
+        {@html th("{count} items · <strong>{size}</strong>. Check the list: only these exact paths will be touched.", { count: formatCount(view.entries.length), size: formatBytes(view.totalBytes) })}
       </p>
 
       <ul class="list entries">
@@ -160,85 +163,84 @@
           <li>
             <div class="row">
               <span class="mono path" title={entry.label}>{label(entry)}</span>
-              {#if entry.forced}<span class="badge caution">forced</span>{/if}
-              {#if entry.permanent}<span class="badge caution">permanent</span>{/if}
+              {#if entry.forced}<span class="badge caution">{t("forced")}</span>{/if}
+              {#if entry.permanent}<span class="badge caution">{t("permanent")}</span>{/if}
               <span class="size">{formatBytes(entry.size)}</span>
               {#if entry.action.type === "delete"}
                 <button class="btn small ghost" onclick={() => toggleFiles(entry)} aria-expanded={!!files[entry.index]}>
-                  {files[entry.index] ? "Hide files" : "Show files"}
+                  {files[entry.index] ? t("Hide files") : t("Show files")}
                 </button>
               {/if}
             </div>
             {#if files[entry.index] === "loading"}
-              <p class="muted small">Listing files…</p>
+              <p class="muted small">{t("Listing files…")}</p>
             {:else if files[entry.index]}
               {@const listing = files[entry.index] as { files: string[]; truncated: boolean }}
               <ul class="files mono">
                 {#each listing.files as file (file)}<li>{shortPath(file, ui.home)}</li>{/each}
-                {#if listing.truncated}<li class="muted">… more files not shown</li>{/if}
+                {#if listing.truncated}<li class="muted">… {t("more files not shown")}</li>{/if}
               </ul>
             {/if}
           </li>
         {:else}
-          <li class="muted">Nothing can be cleaned.</li>
+          <li class="muted">{t("Nothing can be cleaned.")}</li>
         {/each}
       </ul>
 
       {#if view.refused.length > 0}
         <button class="btn small ghost refused-toggle" onclick={() => (showRefused = !showRefused)} aria-expanded={showRefused}>
           <Icon name="shield" size={14} />
-          {view.refused.length} item{view.refused.length === 1 ? "" : "s"} will be skipped for safety
+          {tn(view.refused.length, "{count} item will be skipped for safety", "{count} items will be skipped for safety", { count: view.refused.length })}
         </button>
         {#if showRefused}
           <ul class="list">
             {#each view.refused as r (r.label)}
               <li>
                 <div class="row">
-                  {#if !r.overridable}<span class="lock" title="Always protected"><Icon name="lock" size={13} /></span>{/if}
+                  {#if !r.overridable}<span class="lock" title={t("Always protected")}><Icon name="lock" size={13} /></span>{/if}
                   <span class="mono path">{shortPath(r.label, ui.home)}</span>
                 </div>
-                <span class="muted small">{r.message}</span>
+                <span class="muted small">{tb(r.message)}</span>
               </li>
             {/each}
           </ul>
           {#if hardRefused.length > 0}
             <p class="muted small">
-              <Icon name="lock" size={12} /> System folders, other users' files, key folders, passwords and keys, and folders
-              you protected in Settings are never cleaned, even with Force.
+              <Icon name="lock" size={12} /> {t("System folders, other users' files, key folders, passwords and keys, and folders you protected in Settings are never cleaned, even with Force.")}
             </p>
           {/if}
         {/if}
         {#if overridable.length > 0}
           <div class="force">
             <span>
-              <strong>{overridable.length} skipped item{overridable.length === 1 ? "" : "s"}</strong> can be cleaned anyway
-              <span class="muted">(git work, app data, changed or cloud-only files)</span>
+              {@html th(overridable.length === 1 ? "<strong>{count} skipped item</strong> can be cleaned anyway" : "<strong>{count} skipped items</strong> can be cleaned anyway", { count: overridable.length })}
+              <span class="muted">{t("(git work, app data, changed or cloud-only files)")}</span>
             </span>
             <button class="btn danger small" onclick={requestForce} disabled={running}>
-              <Icon name="alert" size={14} /> Force clean
+              <Icon name="alert" size={14} /> {t("Force clean")}
             </button>
           </div>
         {/if}
       {/if}
 
       <fieldset>
-        <legend class="sr-only">How to clean</legend>
+        <legend class="sr-only">{t("How to clean")}</legend>
         <label class="choice">
           <input type="radio" name="mode" value="trash" bind:group={mode} />
-          <span><strong>Move to Trash</strong> <span class="muted">— recommended, you can restore items</span></span>
+          <span><strong>{t("Move to Trash")}</strong> <span class="muted">— {t("recommended, you can restore items")}</span></span>
         </label>
         <label class="choice">
           <input type="radio" name="mode" value="permanent" bind:group={mode} />
-          <span><strong>Delete permanently</strong> <span class="muted">— frees space now, cannot be undone</span></span>
+          <span><strong>{t("Delete permanently")}</strong> <span class="muted">— {t("frees space now, cannot be undone")}</span></span>
         </label>
       </fieldset>
 
       {#if view.permanentBytes > 0}
-        <p class="warn"><Icon name="alert" size={14} /> {formatBytes(view.permanentBytes)} are permanent actions (Docker, emptying the trash) and never go to the trash.{mode === "trash" ? " They are skipped unless you type DELETE below." : ""}</p>
+        <p class="warn"><Icon name="alert" size={14} /> {t("{size} are permanent actions (Docker, emptying the trash) and never go to the trash.", { size: formatBytes(view.permanentBytes) })}{mode === "trash" ? " " + t("They are skipped unless you type {word} below.", { word: confirmWord }) : ""}</p>
       {/if}
       {#if needsConfirm}
         <label class="confirm">
-          Type <strong>DELETE</strong> to allow permanent deletion
+          {@html th("Type <strong>{word}</strong> to allow permanent deletion", { word: confirmWord })}
           <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" />
         </label>
       {/if}
@@ -246,24 +248,24 @@
       {#if running}
         <div class="progress">
           <div class="track"><div class="fill" style:width="{progress ? (progress.done / Math.max(1, progress.total)) * 100 : 0}%"></div></div>
-          <span class="muted small mono">{progress?.current ? shortPath(progress.current, ui.home) : "Starting…"}</span>
+          <span class="muted small mono">{progress?.current ? shortPath(progress.current, ui.home) : t("Starting…")}</span>
         </div>
       {/if}
-      {#if error}<p class="error">{error}</p>{/if}
+      {#if error}<p class="error">{tb(error)}</p>{/if}
 
       <div class="actions">
         {#if running}
-          <button class="btn" onclick={() => api.cancelOperation()}>Stop</button>
+          <button class="btn" onclick={() => api.cancelOperation()}>{t("Stop")}</button>
         {/if}
-        <button class="btn" onclick={close} disabled={running}>Cancel</button>
-        <button class="btn" onclick={() => run("dryRun")} disabled={running || view.entries.length === 0}>Dry run</button>
+        <button class="btn" onclick={close} disabled={running}>{t("Cancel")}</button>
+        <button class="btn" onclick={() => run("dryRun")} disabled={running || view.entries.length === 0}>{t("Dry run")}</button>
         <button
           class="btn {mode === 'permanent' ? 'danger' : 'primary'}"
           onclick={() => run(mode)}
           disabled={running || !canRun}
         >
           <Icon name="trash" size={16} />
-          {mode === "permanent" ? "Delete permanently" : "Move to Trash"}
+          {mode === "permanent" ? t("Delete permanently") : t("Move to Trash")}
         </button>
       </div>
     {/if}
@@ -273,24 +275,23 @@
 {#if askConfirm}
   <dialog class="confirm-dialog" bind:this={confirmDialog} onclose={() => (askConfirm = false)} aria-labelledby="force-title">
     <div class="sheet">
-      <h2 id="force-title">Force clean {overridable.length} skipped item{overridable.length === 1 ? "" : "s"}?</h2>
+      <h2 id="force-title">{tn(overridable.length, "Force clean {count} skipped item?", "Force clean {count} skipped items?", { count: overridable.length })}</h2>
       <p class="muted">
-        Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the
-        review, or files stored in the cloud.
+        {t("Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the review, or files stored in the cloud.")}
         {#if mode === "permanent"}
-          <strong class="danger-text">Everything in this review will be deleted permanently, with no way to restore it.</strong>
+          <strong class="danger-text">{t("Everything in this review will be deleted permanently, with no way to restore it.")}</strong>
         {:else}
-          Everything in this review will be moved to the Trash, so you can still restore it.
+          {t("Everything in this review will be moved to the Trash, so you can still restore it.")}
         {/if}
       </p>
       {#if canSkipQuestion}
-        <label class="dont-ask"><input type="checkbox" bind:checked={dontAskAgain} /> Don't ask me again</label>
+        <label class="dont-ask"><input type="checkbox" bind:checked={dontAskAgain} /> {t("Don't ask me again")}</label>
       {/if}
       <div class="actions">
-        <button class="btn" onclick={() => confirmDialog?.close()}>Cancel</button>
+        <button class="btn" onclick={() => confirmDialog?.close()}>{t("Cancel")}</button>
         <button class="btn danger" onclick={forceAndClean}>
           <Icon name="trash" size={16} />
-          {mode === "permanent" ? "Force and delete permanently" : "Force and move to Trash"}
+          {mode === "permanent" ? t("Force and delete permanently") : t("Force and move to Trash")}
         </button>
       </div>
     </div>

@@ -359,3 +359,14 @@ category = "trash"
 risk = "caution"
 provider = "trash"
 note = "Emptying the trash is permanent."
+
+# ── App leftovers ─────────────────────────────────────────────────────────────
+
+[[rule]]
+id = "common.app-leftovers"
+name = "Leftovers of uninstalled apps"
+description = "Data that apps left behind when they were removed: settings, caches and documents they kept for themselves. Only folders of apps that are no longer installed are listed; anything of an app that is still installed, or of another app of the same vendor, is left alone."
+category = "leftovers"
+risk = "review"
+provider = "app-leftovers"
+note = "Check the names: if you plan to install the app again, its settings will be gone."

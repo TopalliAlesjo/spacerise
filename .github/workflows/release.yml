@@ -52,14 +52,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS Apple Silicon
+          # Both macOS apps are built on one machine, one after the other: macOS runners are
+          # the scarce ones, and a job waiting for a second machine can be cancelled.
+          - name: macOS
             os: macos-latest
-            target: aarch64-apple-darwin
+            target: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target aarch64-apple-darwin
-          - name: macOS Intel
-            os: macos-latest
-            target: x86_64-apple-darwin
-            args: --target x86_64-apple-darwin
           - name: Windows
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -127,6 +125,16 @@ jobs:
           projectPath: app
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
+
+      - name: Build and upload the Intel Mac app
+        if: runner.os == 'macOS'
+        uses: tauri-apps/tauri-action@action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          projectPath: app
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: --target x86_64-apple-darwin
 
   cli:
     name: CLI (${{ matrix.name }})

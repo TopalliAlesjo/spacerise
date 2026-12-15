@@ -292,6 +292,10 @@ runs on pushes to `main` and on pull requests only (not on every branch push), a
 matrix uses only standard runners: the free arm64 Linux runner is for public repositories, so the
 Linux arm64 CLI is not built. A `v*` tag builds everything into a draft release; a final job
 publishes it only when every build succeeded, so a half-built release is never visible.
+macOS runners are often scarce (GitHub cancels a job that waits too long for one), so each
+workflow asks for as few as possible: both macOS apps are built in one job, and both macOS
+command-line builds in another. A cancelled job can be rerun from the Actions page; the release
+stays a draft until it succeeds.
 
 ## D41 — Force clean: soft and hard protections
 

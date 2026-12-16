@@ -4,7 +4,10 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0]
+
+0.2.0 was never published (its macOS build could not get a GitHub runner); its changes are
+part of this release.
 
 ### Added
 
@@ -14,11 +17,6 @@ All notable changes are listed here. The format follows
 - The app speaks Italian: Settings › Language (same as the system, English or Italiano),
   with dates and numbers in the chosen language. Cleaning rules and startup suggestions are
   translated too.
-
-## [0.2.0]
-
-### Added
-
 - What changed since the last scan: the space map shows how much the folder grew or shrank since
   an earlier scan and which folders explain it (`spacerise scan` prints it too). Can be turned
   off and deleted in Settings, or with `--no-history`.

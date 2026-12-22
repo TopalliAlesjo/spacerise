@@ -8,8 +8,9 @@
 //!   the bundle and the folders named after its bundle id. The engine works a scope out from
 //!   the disk, twice (for the preview and right before the app goes); nothing outside this
 //!   module can make one.
-//! - **Windows and Linux**: apps have an uninstaller or a package manager that knows what else
-//!   to undo. Spacerise lists them and opens the system's own page; it deletes nothing.
+//! - **Windows**: apps come with an uninstaller that knows what else to undo. Spacerise starts
+//!   it, or has Windows remove a Store app; it deletes nothing itself.
+//! - **Linux**: the package manager knows. Spacerise opens the software centre.
 
 #[cfg(any(target_os = "linux", test))]
 mod linux;
@@ -49,6 +50,8 @@ pub mod reasons {
     pub const DATA_UNSURE: &str = "Spotlight is off, incomplete or did not answer, so another app could be using this data: it stays";
     /// Permanent deletion was asked for.
     pub const TRASH_ONLY: &str = "apps are only moved to the trash, never deleted permanently";
+    /// Windows: the installer marked it so.
+    pub const NO_REMOVE: &str = "Windows does not allow removing this app";
     /// Linux: no graphical software centre.
     pub const NO_SOFTWARE_CENTRE: &str =
         "no software centre found: remove it with your package manager";
@@ -62,10 +65,26 @@ pub mod reasons {
 pub enum Removal {
     /// Spacerise can move it to the trash (macOS).
     Trash,
-    /// The system can: [`open_uninstaller`] opens the right place.
+    /// Its own uninstaller, which [`start_uninstall`] starts (Windows).
+    Uninstaller,
+    /// Windows, at once and with its data, through [`start_uninstall`] (Store apps).
+    Store,
+    /// The user, in a page of the system that [`start_uninstall`] opens.
     System,
     /// Not from here; [`AppEntry::reason`] says why.
     None,
+}
+
+/// What [`start_uninstall`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UninstallStart {
+    /// The app is gone.
+    Removed,
+    /// Its uninstaller is running; [`is_installed`] tells when it is done.
+    Started,
+    /// The system's page for uninstalling is open: the user has to go on there.
+    SystemPage,
 }
 
 /// A folder or file with an app's data.
@@ -397,24 +416,37 @@ pub fn plan_uninstall(id: &str, include_data: bool, guard: &SafetyGuard) -> Resu
     }
 }
 
-/// Opens the system's own place to uninstall apps, for apps with [`Removal::System`].
-/// Nothing from the app's entry is passed on or run.
-pub fn open_uninstaller(id: &str, guard: &SafetyGuard) -> Result<()> {
+/// Uninstalls an app that Spacerise does not move to the trash itself, as its
+/// [`Removal`] says. There is no preview and no undo: ask the user first. The app is looked up
+/// again, so only its id has to be right. [`Error::Cancelled`] when the user refuses the
+/// administrator rights that Windows asks for.
+pub fn start_uninstall(id: &str, guard: &SafetyGuard) -> Result<UninstallStart> {
     let app = find_apps(guard)?
         .into_iter()
         .find(|a| a.id == id)
         .ok_or_else(|| unknown_app(id))?;
-    if app.removal != Removal::System {
+    if matches!(app.removal, Removal::None | Removal::Trash) {
         return Err(Error::InvalidInput(app.reason.unwrap_or_else(|| {
             "this app has no uninstaller of the system".into()
         })));
     }
     #[cfg(windows)]
-    return windows::open_installed_apps();
+    return windows::remove(&app);
     #[cfg(target_os = "linux")]
-    return linux::open_software_centre();
+    return linux::open_software_centre().map(|()| UninstallStart::SystemPage);
     #[cfg(not(any(windows, target_os = "linux")))]
     Err(unknown_app(id))
+}
+
+/// Whether the app with this id is still there.
+pub fn is_installed(id: &str, guard: &SafetyGuard) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        let _ = guard;
+        Ok(windows::is_installed(id))
+    }
+    #[cfg(not(windows))]
+    Ok(find_apps(guard)?.iter().any(|a| a.id == id))
 }
 
 /// Text written by an installer, made fit to show: one line, without control or

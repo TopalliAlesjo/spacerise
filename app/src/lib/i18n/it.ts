@@ -149,8 +149,20 @@ export const IT: Record<string, string> = {
   Name: "Nome",
   "Least recently used": "Meno usate di recente",
   "Updating…": "Aggiornamento…",
-  "To remove {name}, finish in the window that opened. The list updates when you come back.":
-    "Per rimuovere {name}, completa nella finestra che si è aperta. L'elenco si aggiorna quando torni.",
+  "To remove {name}, look for it in the window that opened. The list updates when you come back.":
+    "Per rimuovere {name}, cercala nella finestra che si è aperta. L'elenco si aggiorna quando torni.",
+  "The uninstaller of {name} has started. The app leaves this list as soon as it is done.":
+    "La disinstallazione di {name} è partita. L'app sparisce dall'elenco appena è finita.",
+  "Uninstalling…": "Disinstallazione…",
+  Uninstall: "Disinstalla",
+  "{name} is open: save your work first.": "{name} è aperta: prima salva il lavoro.",
+  "Windows removes it at once, together with its data, and closes it if it is open.":
+    "Windows la rimuove subito, insieme ai suoi dati, e la chiude se è aperta.",
+  "Its own uninstaller starts right away. Windows may ask for your permission, and some programs ask a question or two.":
+    "Parte subito la sua disinstallazione. Windows può chiederti il permesso e alcuni programmi fanno una o due domande.",
+  "Spacerise cannot undo this: to have the app back you install it again.":
+    "Spacerise non può annullarlo: per riavere l'app devi reinstallarla.",
+  "{total} in total": "{total} in totale",
   "{count} app": "{count} app",
   "{count} apps": "{count} app",
   "{total} in total: {apps} apps, {data} their data": "{total} in totale: {apps} di app, {data} di dati",
@@ -168,8 +180,7 @@ export const IT: Record<string, string> = {
   App: "App",
   Data: "Dati",
   "No data folders found for this app.": "Nessuna cartella di dati trovata per questa app.",
-  "Could not open the uninstaller of {name}: {error}":
-    "Impossibile aprire il programma di disinstallazione di {name}: {error}",
+  "Could not uninstall {name}: {error}": "Impossibile disinstallare {name}: {error}",
   "It also starts by itself: {names}. These background services stay if you remove the app.":
     "Si avvia anche da sola: {names}. Questi servizi in background restano se rimuovi l'app.",
   "It also starts by itself: {names}. These background services stay: turn them off in Memory, under Startup.":
@@ -795,6 +806,7 @@ export const IT: Record<string, string> = {
   "the app was not removed, so its data stays": "l'app non è stata rimossa, quindi i suoi dati restano",
   "apps are only moved to the trash, never deleted permanently":
     "le app vengono solo spostate nel Cestino, mai eliminate definitivamente",
+  "Windows does not allow removing this app": "Windows non permette di rimuovere questa app",
   "no software centre found: remove it with your package manager":
     "nessun gestore di software trovato: rimuovila con il gestore di pacchetti",
   "not installed from a package: remove it the way it was installed":

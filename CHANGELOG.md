@@ -4,6 +4,19 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.2]
+
+### Changed
+
+- Windows: "Uninstall" now starts the uninstaller of that app, or removes a Store app, after one
+  confirmation. Before, it opened the list of all apps in Settings. The app leaves the list as soon
+  as it is gone. `spacerise uninstall` does the same.
+- Applications: apps that Windows does not allow removing say so.
+
+### Fixed
+
+- Windows: an app installed inside another one's folder (a game in its launcher's) was counted twice.
+
 ## [0.5.1]
 
 ### Added

@@ -46,6 +46,11 @@ export async function cancelApps() {
   await cancelTask();
 }
 
+/** This app was uninstalled: take it off the list without measuring the others again. */
+export function appGone(id: string) {
+  if (appsState.apps) appsState.apps = appsState.apps.filter((a) => a.id !== id);
+}
+
 /** Paths went to the trash (or came back): drop the apps among them at once, then reload. */
 export function appsChanged(removed: string[]) {
   if (!appsState.apps) return;

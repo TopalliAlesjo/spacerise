@@ -565,10 +565,8 @@ copies elsewhere. If it fails, takes too long, answers nothing or does not even 
 removed, the data stays and the preview says why. The app folders are also searched 8 levels deep, and
 inside bundles where helper apps live, without relying on Spotlight.
 
-On Windows and Linux Spacerise removes nothing. The registry's `UninstallString` is never run: any program can write
-the user's list, the text needs shell-like parsing, and uninstallers often need administrator rights. Spacerise opens
-Settings > Installed apps at a fixed address instead. Folders from the registry are only measured below the usual
-install folders, never on a network path. On Linux it opens the software centre, if there is one, without passing
+On Windows and Linux Spacerise deletes nothing itself. On Windows it starts the app's uninstaller (D66). Folders from
+the registry are only measured below the usual install folders, never on a network path. On Linux it opens the software centre, if there is one, without passing
 anything on.
 
 An uninstall is undone like any clean (D55): the app may go back to the folder it came from, although
@@ -657,3 +655,24 @@ keeps its preview. The check is in the engine side of the app, so it does not de
 Two rows with the same key stop Svelte while it draws, and the page before stays on screen under a sidebar
 that already moved on. Ids are therefore made unique in the engine and again where the interface receives
 them, and each page has an error boundary, so a mistake nobody foresaw costs one page and not the app.
+
+## D66 — Uninstalling on Windows
+
+Until 0.5.1 the button opened Settings > Installed apps, because any program can write the user's uninstall list. That
+page cannot be opened at a given app, so the user had to find the app again and click three more times. Spacerise now
+does what that page does: after one confirmation it starts the app's `UninstallString`. Running it gives the program
+that wrote it nothing it could not already do as the same user, with three limits:
+
+- No shell. The command must name an existing `.exe` on a local drive that is not an interpreter (`cmd`, PowerShell,
+  `rundll32`, ...). Windows Installer products are recognised by their product code and only that code is used, with
+  `/x`, a progress window and no restart.
+- When Spacerise runs as administrator, entries of the user's own list are not started, since they would get rights
+  their author may not have.
+- Everything else still opens the page of Windows. Apps marked `NoRemove` say that Windows does not allow it.
+
+Quiet uninstall commands are not used: they skip questions such as whether to keep saved games. Store apps are removed
+through Windows' package manager for the current user, with their data. Neither can be undone, and the question says
+so. The program starts through `ShellExecuteEx`, the only way to let Windows ask for administrator rights: it is the
+one `unsafe` call in the project.
+
+An app installed inside another one's folder, such as a game in its launcher's, is no longer counted in both.

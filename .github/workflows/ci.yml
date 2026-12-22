@@ -91,3 +91,8 @@ jobs:
       - name: Undo with the real trash
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: cargo test -p spacerise-core --test undo --locked -- --ignored
+
+      # Also only here: it adds an entry of its own to the list of installed apps.
+      - name: Start a real uninstaller
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test -p spacerise-core --test uninstall --locked -- --ignored

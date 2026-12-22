@@ -28,6 +28,7 @@ plist.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
+windows.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

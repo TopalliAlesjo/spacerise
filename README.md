@@ -34,7 +34,9 @@ desktop app (in English and Italian) and a command-line tool built on the same R
   previewed, and system folders are never touched. Changed your mind? **Undo** puts it all back.
 - **Uninstall apps:** every installed app with its size, its data and when you last used it. On
   macOS Spacerise moves an app, and the data that is certainly its own, to the trash after the
-  usual preview. On Windows and Linux it opens the system's own page for uninstalling.
+  usual preview. On Windows one
+  click and a confirmation start the app's own uninstaller, or remove a Store app. On Linux it opens
+  your software centre.
 - **Clean up after uninstalled apps:** find the data folders that apps left behind when you
   removed them, conservatively (nothing of an app that is still installed).
 - **Who does this DLL belong to?** Spacerise never removes DLLs and drivers, but it helps you check
@@ -123,7 +125,8 @@ easy path.
    Safe items are pre-selected, and permanent actions (such as Docker prune) never are.
 6. **A log of every clean.** What, when and how much, kept on your computer (`spacerise history`).
    A clean cut short by a crash or a power cut is there too, and can be undone.
-7. **No admin rights, ever.** Spacerise never asks for `sudo` or administrator access.
+7. **No admin rights, ever.** Spacerise never asks for `sudo` or administrator access. On Windows
+   the uninstaller of an app may ask for it itself.
 
 The design choices behind all this are in [DECISIONS.md](DECISIONS.md), and the safety
 tests are in [`core/tests/safety.rs`](core/tests/safety.rs).
@@ -137,6 +140,7 @@ The only programs it ever starts are:
 
 - Finder, Explorer or your file manager, System Settings, the Windows page for installed apps, or
   your Linux software centre, when you click a button that opens them
+- on Windows, the uninstaller of an app, when you confirm that you want to uninstall it
 - Docker and Xcode's `simctl` (through `xcrun`), to ask about their own data and to clean it if you
   say so
 - on macOS, Spotlight's `mdfind`, to list the installed apps, when you last used them, and other copies of
@@ -171,7 +175,7 @@ spacerise remove ~/Downloads/old.iso    # previewed, moved to the trash
 spacerise inspect helper.dll            # who a DLL or driver belongs to
 spacerise apps                          # installed apps, largest first
 spacerise uninstall "Some App" --dry-run          # what would go: the app and its own data
-spacerise uninstall com.vendor.App      # macOS: preview, confirm, move to the trash
+spacerise uninstall com.vendor.App      # macOS: to the trash; Windows: starts its uninstaller
 spacerise memory                        # RAM use and the apps using the most
 spacerise startup list                  # programs that start by themselves
 spacerise startup disable <id>          # turn one off (reversible: startup enable)

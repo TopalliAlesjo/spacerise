@@ -481,8 +481,9 @@ export interface AppView {
   dataReason?: string | null;
   lastUsed: number | null;
   running: boolean;
-  /** Who can remove it: Spacerise ("trash"), its own uninstaller ("system") or nobody here. */
-  removal: "trash" | "system" | "none";
+  /** Who removes it: Spacerise ("trash"), its own uninstaller, Windows ("store"), the user in a
+      page of the system ("system") or nobody here. */
+  removal: "trash" | "uninstaller" | "store" | "system" | "none";
   reason: string | null;
   /** Background services that start this app's programs. They stay when the app goes. */
   startupItems: string[];
@@ -494,7 +495,9 @@ export const QUIT_FIRST = "it is running: quit it first";
 export const listApps = async () => uniqueBy(await invoke<AppView[]>("list_apps"), (a) => a.id);
 export const previewUninstall = (id: string, includeData: boolean) =>
   invoke<PlanView>("preview_uninstall", { id, includeData });
-export const openUninstaller = (id: string) => invoke<void>("open_uninstaller", { id });
+/** No preview and no undo: ask first. */
+export const startUninstall = (id: string) => invoke<"removed" | "started" | "systemPage">("start_uninstall", { id });
+export const appInstalled = (id: string) => invoke<boolean>("app_installed", { id });
 
 // ── Free-space trend and export ───────────────────────────────────────────────
 

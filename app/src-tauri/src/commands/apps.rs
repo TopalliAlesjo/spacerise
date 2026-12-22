@@ -1,7 +1,7 @@
-//! Installed apps: list them, preview an uninstall (macOS), open the system's uninstaller.
+//! Installed apps: list them, preview an uninstall (macOS), start an uninstaller (Windows).
 
 use spacerise_core::Error;
-use spacerise_core::apps::{AppEntry, list_apps as list, open_uninstaller as open, plan_uninstall};
+use spacerise_core::apps::{self, AppEntry, UninstallStart, list_apps as list, plan_uninstall};
 use spacerise_core::safety::SafetyGuard;
 use tauri::State;
 
@@ -39,11 +39,28 @@ pub async fn preview_uninstall(
     Ok(store_plan(&state, plan))
 }
 
-/// Opens the system's own page for uninstalling apps (Windows, Linux).
+/// Starts the app's own uninstaller, has Windows remove a Store app, or opens the system's page
+/// for uninstalling. The UI asks the user first; only the id comes from it.
 #[tauri::command]
-pub async fn open_uninstaller(id: String) -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(move || open(&id, &SafetyGuard::for_current_user()?))
-        .await
-        .map_err(err)?
-        .map_err(err)
+pub async fn start_uninstall(id: String) -> CmdResult<UninstallStart> {
+    tauri::async_runtime::spawn_blocking(move || {
+        apps::start_uninstall(&id, &SafetyGuard::for_current_user()?)
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e| match e {
+        Error::Cancelled => "cancelled".into(),
+        other => err(other),
+    })
+}
+
+/// Whether the app with this id is still there.
+#[tauri::command]
+pub async fn app_installed(id: String) -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        apps::is_installed(&id, &SafetyGuard::for_current_user()?)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }

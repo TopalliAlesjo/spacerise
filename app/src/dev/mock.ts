@@ -192,7 +192,7 @@ function mockApps(): AppView[] {
   if (is("apps", "broken")) list.push(app("Broken", 1e6, 0, 1, { data: null as unknown as [] }));
   // Windows knows neither the last use nor, for Store apps, the size.
   if (is("apps", "windows"))
-    return list.slice(0, 8).map((a, i) => ({ ...a, id: `HKLM:${a.name}`, path: i % 2 ? null : a.path, size: i % 2 ? 0 : a.size, dataSize: 0, data: [], lastUsed: null, running: false, removal: "system", reason: null, startupItems: [], dataReason: null }));
+    return list.slice(0, 8).map((a, i) => ({ ...a, id: `HKLM:${a.name}`, path: i % 2 ? null : a.path, size: i % 2 ? 0 : a.size, dataSize: 0, data: [], lastUsed: null, running: i === 0, removal: i === 7 ? "system" : i % 2 ? "store" : "uninstaller", reason: null, startupItems: [], dataReason: null }));
   const wanted = Number(scenario.get("apps")) || 0;
   for (let i = list.length; i < wanted; i++) list.push(app(`Demo app ${i}`, ((i * 7919) % 900) * 1e6 + 1e6, ((i * 104_729) % 400) * 1e6, (i * 37) % 700));
   return list;
@@ -465,11 +465,19 @@ export const handlers: Record<string, Handler> = {
     const paths = [{ path: app.path, size: app.size }, ...(args.includeData ? app.data : [])];
     return mockPlan(paths.map((p) => item(p.path, p.size, "review", "uninstall", "leftovers")), [], true);
   },
-  open_uninstaller: async (args) => {
-    await sleep(400);
-    if (String(args.id).includes("Broken")) throw "no longer exists";
-    return null;
+  start_uninstall: async (args) => {
+    const id = String(args.id);
+    const removal = apps.find((a) => a.id === id)?.removal;
+    await sleep(removal === "store" ? 1500 : 400);
+    if (is("uninstall", "refused")) throw "cancelled";
+    if (is("uninstall", "error")) throw "no longer exists";
+    const remove = () => (apps = apps.filter((a) => a.id !== id));
+    if (removal === "store") return remove(), "removed";
+    if (removal !== "uninstaller") return "systemPage";
+    setTimeout(remove, 5000);
+    return "started";
   },
+  app_installed: (args) => apps.some((a) => a.id === args.id),
   inspect_library: async (args) => {
     await sleep(scenario.has("slow") ? 3000 : 250);
     if (is("dll", "error")) throw "no longer exists";

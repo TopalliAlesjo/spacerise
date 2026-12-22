@@ -1,11 +1,15 @@
 //! `spacerise apps` lists installed apps; `spacerise uninstall` moves one, with its data, to
-//! the trash (macOS; elsewhere it says what to do instead).
+//! the trash (macOS), starts its uninstaller (Windows) or says what to do instead (Linux).
 
+use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::Args;
-use spacerise_core::apps::{AppEntry, Removal, find_apps, list_apps, plan_uninstall, reasons};
+use spacerise_core::apps::{
+    AppEntry, Removal, UninstallStart, find_apps, list_apps, plan_uninstall, reasons,
+    start_uninstall,
+};
 use spacerise_core::safety::SafetyGuard;
 use spacerise_core::scan::CancelToken;
 
@@ -21,7 +25,7 @@ pub struct UninstallArgs {
     #[arg(long)]
     pub keep_data: bool,
 
-    /// Show exactly what would be moved to the trash, and change nothing.
+    /// Show exactly what would be removed, and change nothing.
     #[arg(long)]
     pub dry_run: bool,
 
@@ -98,6 +102,9 @@ pub fn run_uninstall(args: &UninstallArgs, json: bool) -> Result<ExitCode> {
     let guard = SafetyGuard::for_current_user()?;
     let apps = find_apps(&guard)?;
     let app = choose(&apps, &args.app)?;
+    if matches!(app.removal, Removal::Uninstaller | Removal::Store) {
+        return hand_over(app, args, &guard, json);
+    }
     if !cfg!(target_os = "macos") {
         bail!("{}", advice(app));
     }
@@ -117,6 +124,66 @@ pub fn run_uninstall(args: &UninstallArgs, json: bool) -> Result<ExitCode> {
         outln!();
     }
     run_prepared(plan, &guard, &[], Vec::new(), true, &safety, json)
+}
+
+/// Windows: the app's own uninstaller, or Windows itself, removes it.
+fn hand_over(
+    app: &AppEntry,
+    args: &UninstallArgs,
+    guard: &SafetyGuard,
+    json: bool,
+) -> Result<ExitCode> {
+    let name = safe(&app.name);
+    let store = app.removal == Removal::Store;
+    if args.keep_data {
+        bail!("on Windows it is the uninstaller of {name} that decides about its data");
+    }
+    if !json {
+        outln!("{name} ({})", safe(&app.id));
+        outln!(
+            "{}",
+            if store {
+                "Windows removes it at once, together with its data. This cannot be undone."
+            } else {
+                "Its own uninstaller starts. This cannot be undone."
+            }
+        );
+    }
+    if args.dry_run {
+        if json {
+            outln!("{}", serde_json::json!({ "app": app, "result": null }));
+        } else {
+            outln!("Dry run: nothing was changed.");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !args.yes {
+        if json || !std::io::stdin().is_terminal() {
+            bail!("refusing to uninstall without confirmation: add --yes, or --dry-run to look");
+        }
+        out!("Uninstall it? [y/N] ");
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().lock().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            outln!("Nothing was changed.");
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    let result = start_uninstall(&app.id, guard)?;
+    if json {
+        outln!("{}", serde_json::json!({ "app": app, "result": result }));
+    } else {
+        outln!(
+            "{}",
+            match result {
+                UninstallStart::Removed => "Uninstalled.",
+                UninstallStart::Started => "The uninstaller has started.",
+                UninstallStart::SystemPage => "Go on in the window that opened.",
+            }
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// What to do where Spacerise does not remove apps itself.

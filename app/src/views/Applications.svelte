@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import { SvelteSet } from "svelte/reactivity";
+  import type { AppView } from "../lib/api";
 
   type Sort = "size" | "name" | "used";
   type Show = "all" | "removable" | "unused";
@@ -9,6 +10,8 @@
   let sort = $state<Sort>("size");
   let show = $state<Show>("all");
   const open = new SvelteSet<string>();
+  /** The app whose uninstaller is running, or whose system page is open: its row says so. */
+  let opened = $state<{ app: AppView; page: boolean } | null>(null);
 </script>
 
 <script lang="ts">
@@ -18,7 +21,7 @@
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
-  import { appsState, cancelApps, loadApps } from "../lib/apps.svelte";
+  import { appGone, appsState, cancelApps, loadApps } from "../lib/apps.svelte";
   import { tasks } from "../lib/tasks.svelte";
   import { formatBytes, formatCount, formatDate, shortPath } from "../lib/format";
   import { notice, openStartupPage, preview, revealLabel, reviewUninstall, showInFileManager, ui } from "../lib/app.svelte";
@@ -107,10 +110,14 @@
     askingId = app.id;
   }
 
+  /** Removed by its uninstaller or by Windows, not by Spacerise. */
+  const byOthers = (app: api.AppView) => app.removal === "uninstaller" || app.removal === "store";
+
   function review() {
     const app = asking;
     dialog?.close();
-    if (app) reviewUninstall(app, withData && app.data.length > 0);
+    if (app && byOthers(app)) start(app);
+    else if (app) reviewUninstall(app, withData && app.data.length > 0);
   }
 
   function next() {
@@ -120,32 +127,57 @@
   }
 
   let opening = $state("");
-  /** The app whose uninstaller was opened: its row says how to go on. */
-  let opened = $state("");
+  let removed = $state("");
 
-  async function openSystem(app: api.AppView) {
+  async function start(app: api.AppView) {
     if (opening) return;
     opening = app.id;
-    opened = "";
+    opened = null;
+    removed = "";
     notice.error = "";
     try {
-      await api.openUninstaller(app.id);
-      opened = app.id;
+      const result = await api.startUninstall(app.id);
+      if (result === "removed") gone(app);
+      else opened = { app, page: result === "systemPage" };
     } catch (e) {
-      notice.error = t("Could not open the uninstaller of {name}: {error}", { name: app.name, error: tb(api.errorMessage(e)) });
+      const message = api.errorMessage(e);
+      // The user said no when Windows asked for permission.
+      if (message !== "cancelled") notice.error = t("Could not uninstall {name}: {error}", { name: app.name, error: tb(message) });
     } finally {
       opening = "";
     }
   }
 
-  /** Back from the uninstaller: the app may be gone. */
-  function onFocus() {
-    if (!opened) return;
-    appsState.stale = true;
+  function gone(app: api.AppView) {
+    appGone(app.id);
+    removed = app.name;
+    if (opened?.app.id === app.id) opened = null;
   }
+
+  let checking = false;
+  async function check() {
+    if (!opened || checking) return;
+    checking = true;
+    const { app } = opened;
+    try {
+      if (!(await api.appInstalled(app.id))) gone(app);
+    } catch {
+      // Asked again soon; "Refresh" shows what is wrong.
+    } finally {
+      checking = false;
+    }
+  }
+
+  // The app leaves the list as soon as its uninstaller is done. Behind a page of the system
+  // it is enough to look when the user comes back.
+  $effect(() => {
+    if (!opened || opened.page) return;
+    const timer = setInterval(check, 2000);
+    return () => clearInterval(timer);
+  });
 </script>
 
-<svelte:window onfocus={onFocus} />
+<svelte:window onfocus={check} />
 
 <section class="page">
   <header>
@@ -207,8 +239,18 @@
 
     <p class="muted small" aria-live="polite">
       {tn(shown.length, "{count} app", "{count} apps", { count: formatCount(shown.length) })} ·
-      {t("{total} in total: {apps} apps, {data} their data", { total: formatBytes(sums.apps + sums.data), apps: formatBytes(sums.apps), data: formatBytes(sums.data) })}
+      {sums.data > 0
+        ? t("{total} in total: {apps} apps, {data} their data", { total: formatBytes(sums.apps + sums.data), apps: formatBytes(sums.apps), data: formatBytes(sums.data) })
+        : t("{total} in total", { total: formatBytes(sums.apps) })}
     </p>
+
+    {#if removed}
+      <p class="note" role="status">
+        <Icon name="check" size={14} />
+        <span class="grow">{t("{name} uninstalled", { name: removed })}</span>
+        <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (removed = "")}><Icon name="x" size={14} /></button>
+      </p>
+    {/if}
 
     {#if shown.length === 0}
       <div class="card none muted">
@@ -244,10 +286,12 @@
                 {/if}
               </button>
               <span class="action">
-                {#if app.removal === "trash" || mustQuit(app)}
-                  <button class="btn small" aria-label={t("Uninstall {name}…", { name: app.name })} onclick={() => ask(app)}>{t("Uninstall…")}</button>
+                {#if app.removal === "trash" || byOthers(app) || mustQuit(app)}
+                  <button class="btn small" aria-label={t("Uninstall {name}…", { name: app.name })} aria-disabled={opening !== ""} onclick={() => opening || ask(app)}>
+                    {opening === app.id ? t("Uninstalling…") : t("Uninstall…")}
+                  </button>
                 {:else if app.removal === "system"}
-                  <button class="btn small" aria-label={t("Open the uninstaller of {name}", { name: app.name })} aria-disabled={opening === app.id} onclick={() => openSystem(app)}>
+                  <button class="btn small" aria-label={t("Open the uninstaller of {name}", { name: app.name })} aria-disabled={opening !== ""} onclick={() => start(app)}>
                     {opening === app.id ? t("Opening…") : t("Open uninstaller")}
                   </button>
                 {:else}
@@ -259,11 +303,15 @@
                 {/if}
               </span>
             </div>
-            {#if opened === app.id}
+            {#if opened?.app.id === app.id}
               <p class="note" role="status">
                 <Icon name="reveal" size={14} />
-                <span class="grow">{t("To remove {name}, finish in the window that opened. The list updates when you come back.", { name: app.name })}</span>
-                <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (opened = "")}><Icon name="x" size={14} /></button>
+                <span class="grow">
+                  {opened.page
+                    ? t("To remove {name}, look for it in the window that opened. The list updates when you come back.", { name: app.name })
+                    : t("The uninstaller of {name} has started. The app leaves this list as soon as it is done.", { name: app.name })}
+                </span>
+                <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (opened = null)}><Icon name="x" size={14} /></button>
               </p>
             {/if}
             {#if isOpen}
@@ -315,6 +363,16 @@
       {#if mustQuit(asking)}
         <p class="warn" role="status"><Icon name="alert" size={14} /> <span>{t("{name} is open. Save your work and quit it, then check again.", { name: asking.name })}</span></p>
         {#if appsState.error}<p class="warn" role="alert">{t("Could not list the applications: {error}", { error: tb(appsState.error) })}</p>{/if}
+      {:else if byOthers(asking)}
+        {#if asking.running}
+          <p class="warn"><Icon name="alert" size={14} /> <span>{t("{name} is open: save your work first.", { name: asking.name })}</span></p>
+        {/if}
+        <p>
+          {asking.removal === "store"
+            ? t("Windows removes it at once, together with its data, and closes it if it is open.")
+            : t("Its own uninstaller starts right away. Windows may ask for your permission, and some programs ask a question or two.")}
+        </p>
+        <p class="muted">{t("Spacerise cannot undo this: to have the app back you install it again.")}</p>
       {:else}
         {#if asking.data.length > 0}
           <fieldset>
@@ -345,7 +403,7 @@
         <button class="btn" onclick={() => dialog?.close()}>{t("Cancel")}</button>
         <!-- One button for both steps, so that the keyboard stays on it when the app was quit. -->
         <button class="btn primary" aria-disabled={mustQuit(asking) && appsState.loading} onclick={next}>
-          {!mustQuit(asking) ? t("Review…") : appsState.loading ? t("Checking…") : t("Check again")}
+          {byOthers(asking) ? t("Uninstall") : !mustQuit(asking) ? t("Review…") : appsState.loading ? t("Checking…") : t("Check again")}
         </button>
       </div>
     </div>

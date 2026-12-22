@@ -1,12 +1,17 @@
+<script lang="ts" module>
+  import * as api from "../lib/api";
+
+  // Kept while the app is open: coming back shows the last answer at once, then the new one.
+  let settings = $state<api.SettingsView | null>(null);
+</script>
+
 <script lang="ts">
   import { i18n, LANGUAGES, setLanguage, t, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../components/Icon.svelte";
-  import * as api from "../lib/api";
   import { shortPath } from "../lib/format";
   import { revealLabel, scanState, showInFileManager, ui } from "../lib/app.svelte";
 
-  let settings = $state<api.SettingsView | null>(null);
   let error = $state("");
 
   $effect(() => {

@@ -1,5 +1,6 @@
 // Typed wrappers around Tauri commands. Every call to the Rust side goes through here.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { uniqueBy } from "./unique";
 
 export interface EngineInfo {
   version: string;
@@ -116,7 +117,7 @@ export interface TreemapNode {
 }
 
 export const engineInfo = () => invoke<EngineInfo>("engine_info");
-export const listDisks = () => invoke<DiskInfo[]>("list_disks");
+export const listDisks = async () => uniqueBy(await invoke<DiskInfo[]>("list_disks"), (d) => d.mountPoint);
 export const userFolders = () => invoke<UserFolders>("user_folders");
 export const fullDiskAccess = () => invoke<AccessStatus>("full_disk_access");
 export const openFullDiskAccessSettings = () => invoke<void>("open_full_disk_access_settings");
@@ -490,7 +491,7 @@ export interface AppView {
 /** `reason` of an app that could be removed if it were not open (`reasons::RUNNING`). */
 export const QUIT_FIRST = "it is running: quit it first";
 
-export const listApps = () => invoke<AppView[]>("list_apps");
+export const listApps = async () => uniqueBy(await invoke<AppView[]>("list_apps"), (a) => a.id);
 export const previewUninstall = (id: string, includeData: boolean) =>
   invoke<PlanView>("preview_uninstall", { id, includeData });
 export const openUninstaller = (id: string) => invoke<void>("open_uninstaller", { id });
@@ -585,7 +586,7 @@ export interface StartupItem {
   suggestion: { risk: Risk; name: string; reason: string } | null;
 }
 
-export const startupItems = () => invoke<StartupItem[]>("startup_items");
+export const startupItems = async () => uniqueBy(await invoke<StartupItem[]>("startup_items"), (i) => i.id);
 export const setStartupEnabled = (id: string, enabled: boolean, stopNow: boolean) =>
   invoke<StartupItem>("set_startup_enabled", { id, enabled, stopNow });
 export const stopStartupItem = (id: string) => invoke<void>("stop_startup_item", { id });

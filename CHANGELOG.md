@@ -4,6 +4,26 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.1]
+
+### Added
+
+- Applications: filters for apps that can be uninstalled and apps not used for six months.
+- The sidebar marks pages where a scan or search is under way.
+
+### Changed
+
+- Pages open at once with what they last showed, then update, and keep their scroll position.
+  Applications also keeps its search, order and filter.
+- Applications says when a size is unknown instead of showing 0 B, and leaves out the last use on
+  systems that do not tell it.
+
+### Fixed
+
+- Applications stayed empty when the system listed the same app twice, as Windows does with Store
+  apps that were updated. Going back to it could leave the previous page on screen.
+- A page that cannot be shown no longer blocks the others: it says so and can be tried again.
+
 ## [0.5.0]
 
 ### Added

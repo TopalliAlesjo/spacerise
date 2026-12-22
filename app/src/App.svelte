@@ -14,9 +14,10 @@
   import Onboarding from "./components/Onboarding.svelte";
   import Palette from "./components/Palette.svelte";
   import LibraryLookup from "./components/LibraryLookup.svelte";
+  import PageError from "./components/PageError.svelte";
   import StopQuestion from "./components/StopQuestion.svelte";
   import { engineInfo, userFolders } from "./lib/api";
-  import { cleanFinished, closePreview, notice, PAGES, preview, restoreScan, reviewItems, reviewPaths, ui } from "./lib/app.svelte";
+  import { cleanFinished, closePreview, notice, PAGES, preview, restoreScan, reviewItems, reviewPaths, ui, type View } from "./lib/app.svelte";
   import { lookup } from "./lib/commands.svelte";
   import { keepFocus } from "./lib/focus";
   import { tasks } from "./lib/tasks.svelte";
@@ -60,6 +61,18 @@
 
   $effect(keepFocus);
 
+  // Each page opens where it was left. The position is read before the old page goes away.
+  const scrolled: Partial<Record<View, number>> = {};
+  let shownView: View = ui.view;
+  $effect.pre(() => {
+    if (ui.view === shownView) return;
+    if (main) scrolled[shownView] = main.scrollTop;
+    shownView = ui.view;
+  });
+  $effect(() => {
+    if (main) main.scrollTop = scrolled[ui.view] ?? 0;
+  });
+
   // An error about something on one page means nothing on the next.
   $effect(() => {
     void ui.view;
@@ -85,25 +98,31 @@
 <div class="shell">
   <Sidebar onQuickActions={openPalette} />
   <main bind:this={main} tabindex="-1">
-    {#if ui.view === "overview"}
-      <Overview />
-    {:else if ui.view === "scan"}
-      <ScanView onRemove={(path) => reviewPaths([path])} />
-    {:else if ui.view === "clean"}
-      <SmartClean onReview={(items) => reviewItems(items.map((i) => i.id))} />
-    {:else if ui.view === "apps"}
-      <Applications />
-    {:else if ui.view === "large"}
-      <Files />
-    {:else if ui.view === "duplicates"}
-      <Duplicates />
-    {:else if ui.view === "memory"}
-      <Memory />
-    {:else if ui.view === "history"}
-      <History />
-    {:else if ui.view === "settings"}
-      <Settings />
-    {/if}
+    <!-- A page that fails must not take the others with it: without this, the old page would stay. -->
+    {#key ui.view}
+      <svelte:boundary onerror={(e) => console.error(e)}>
+        {#if ui.view === "overview"}
+          <Overview />
+        {:else if ui.view === "scan"}
+          <ScanView onRemove={(path) => reviewPaths([path])} />
+        {:else if ui.view === "clean"}
+          <SmartClean onReview={(items) => reviewItems(items.map((i) => i.id))} />
+        {:else if ui.view === "apps"}
+          <Applications />
+        {:else if ui.view === "large"}
+          <Files />
+        {:else if ui.view === "duplicates"}
+          <Duplicates />
+        {:else if ui.view === "memory"}
+          <Memory />
+        {:else if ui.view === "history"}
+          <History />
+        {:else if ui.view === "settings"}
+          <Settings />
+        {/if}
+        {#snippet failed(error, reset)}<PageError {error} retry={reset} />{/snippet}
+      </svelte:boundary>
+    {/key}
   </main>
   {#if preview.loading}
     <div class="toast card" role="status">{t("Checking items against the safety rules…")}</div>

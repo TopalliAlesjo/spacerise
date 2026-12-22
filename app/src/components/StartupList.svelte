@@ -1,12 +1,17 @@
+<script lang="ts" module>
+  import * as api from "../lib/api";
+
+  // Kept while the app is open: coming back shows the last answer at once, then the new one.
+  let items = $state<api.StartupItem[] | null>(null);
+</script>
+
 <script lang="ts">
   import { startupReason, t, th, tn, tb } from "../lib/i18n.svelte";
   // Programs that start by themselves: suggestions, an on/off switch per program
   // (reversible, never uninstalls), and "Stop now".
   import Icon from "./Icon.svelte";
-  import * as api from "../lib/api";
   import { formatBytes } from "../lib/format";
 
-  let items = $state<api.StartupItem[] | null>(null);
   let error = $state("");
   let message = $state("");
   let busy = $state<string | null>(null);

@@ -1,7 +1,19 @@
+<script lang="ts" module>
+  import { SvelteSet } from "svelte/reactivity";
+
+  type Sort = "size" | "name" | "used";
+  type Show = "all" | "removable" | "unused";
+
+  // Kept while the app is open, so the list looks the same when the user comes back.
+  let query = $state("");
+  let sort = $state<Sort>("size");
+  let show = $state<Show>("all");
+  const open = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   // Installed apps with their size and the data they keep, and one way to remove each.
   import { untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
   import { t, tb, tn } from "../lib/i18n.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
@@ -11,12 +23,7 @@
   import { formatBytes, formatCount, formatDate, shortPath } from "../lib/format";
   import { notice, openStartupPage, preview, revealLabel, reviewUninstall, showInFileManager, ui } from "../lib/app.svelte";
 
-  type Sort = "size" | "name" | "used";
-
   const uid = $props.id();
-  let query = $state("");
-  let sort = $state<Sort>("size");
-  const open = new SvelteSet<string>();
 
   // The engine runs one long task at a time: opening this page must not stop a scan.
   const busy = $derived((tasks.running !== null && tasks.running !== "apps") || tasks.changing !== null);
@@ -35,9 +42,27 @@
   const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const byName = (a: api.AppView, b: api.AppView) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
 
+  /** Not opened for six months, as far as the system knows. */
+  const HALF_YEAR = 182 * 86_400;
+  const unused = (app: api.AppView) => app.lastUsed !== null && !app.running && app.lastUsed < Date.now() / 1000 - HALF_YEAR;
+  const removable = (app: api.AppView) => app.removal !== "none" || mustQuit(app);
+  const counts = $derived({
+    all: appsState.apps?.length ?? 0,
+    removable: appsState.apps?.filter(removable).length ?? 0,
+    unused: appsState.apps?.filter(unused).length ?? 0,
+  });
+  /** Windows does not tell when an app was last used: no column full of "unknown". */
+  const knowsUse = $derived(appsState.apps?.some((a) => a.lastUsed !== null) ?? false);
+  const filters = $derived<{ value: Show; label: string }[]>([
+    { value: "all", label: t("All ({count})", { count: formatCount(counts.all) }) },
+    { value: "removable", label: t("Can be uninstalled ({count})", { count: formatCount(counts.removable) }) },
+    ...(knowsUse ? [{ value: "unused" as const, label: t("Not used for 6 months ({count})", { count: formatCount(counts.unused) }) }] : []),
+  ]);
+
   const shown = $derived.by(() => {
     const q = plain(query.trim());
-    const list = (appsState.apps ?? []).filter((a) => !q || plain(`${a.name} ${a.publisher ?? ""}`).includes(q));
+    const wanted = show === "removable" ? removable : show === "unused" && knowsUse ? unused : () => true;
+    const list = (appsState.apps ?? []).filter((a) => wanted(a) && (!q || plain(`${a.name} ${a.publisher ?? ""}`).includes(q)));
     if (sort === "name") return list.sort(byName);
     // Least recently used first; apps with no known date go last.
     if (sort === "used") return list.sort((a, b) => (a.lastUsed ?? Infinity) - (b.lastUsed ?? Infinity) || byName(a, b));
@@ -168,10 +193,16 @@
         <select bind:value={sort}>
           <option value="size">{t("Size")}</option>
           <option value="name">{t("Name")}</option>
-          <option value="used">{t("Least recently used")}</option>
+          {#if knowsUse}<option value="used">{t("Least recently used")}</option>{/if}
         </select>
       </label>
       {#if appsState.loading}<span class="muted small" role="status">{t("Updating…")}</span>{/if}
+    </div>
+
+    <div class="filters" role="group" aria-label={t("Which apps to show")}>
+      {#each filters as filter (filter.value)}
+        <button class:active={show === filter.value} aria-pressed={show === filter.value} onclick={() => (show = filter.value)}>{filter.label}</button>
+      {/each}
     </div>
 
     <p class="muted small" aria-live="polite">
@@ -180,14 +211,19 @@
     </p>
 
     {#if shown.length === 0}
-      <p class="card none muted">{t("No app is named like “{query}”.", { query: query.trim() })}</p>
+      <div class="card none muted">
+        <p>{query.trim() ? t("No app is named like “{query}”.", { query: query.trim() }) : t("No apps here.")}</p>
+        {#if show !== "all" || query}
+          <button class="btn small" onclick={() => ((show = "all"), (query = ""))}>{t("Show all apps")}</button>
+        {/if}
+      </div>
     {:else}
       <ul class="card apps">
         {#each shown as app, i (app.id)}
           {@const isOpen = open.has(app.id)}
           <li>
             <div class="row">
-              <button class="main" class:by-used={sort === "used"} onclick={() => toggle(app.id)} aria-expanded={isOpen} aria-controls={isOpen ? `${uid}-${i}` : undefined}>
+              <button class="main" class:by-used={sort === "used" && knowsUse} class:no-dates={!knowsUse} onclick={() => toggle(app.id)} aria-expanded={isOpen} aria-controls={isOpen ? `${uid}-${i}` : undefined}>
                 <span class="chevron" class:down={isOpen}><Icon name="chevron" size={14} /></span>
                 <span class="who">
                   <span class="title">
@@ -197,13 +233,15 @@
                   <span class="muted small sub">{[app.version, app.publisher].filter(Boolean).join(" · ")}</span>
                 </span>
                 <span class="sizes">
-                  <strong>{formatBytes(total(app))}</strong>
-                  <span class="muted small parts">{app.data.length === 0 ? t("app only") : app.dataSize > 0 ? t("app {app} · data {data}", { app: formatBytes(app.size), data: formatBytes(app.dataSize) }) : t("app {app} · data of unknown size", { app: formatBytes(app.size) })}</span>
+                  <strong>{total(app) > 0 ? formatBytes(total(app)) : "—"}</strong>
+                  <span class="muted small parts">{total(app) === 0 ? t("size unknown") : app.data.length === 0 ? t("app only") : app.dataSize > 0 ? t("app {app} · data {data}", { app: formatBytes(app.size), data: formatBytes(app.dataSize) }) : t("app {app} · data of unknown size", { app: formatBytes(app.size) })}</span>
                 </span>
-                <span class="used">
-                  <span class="muted small">{t("Last used")}</span>
-                  <span class="small">{app.lastUsed === null ? t("unknown") : formatDate(app.lastUsed)}</span>
-                </span>
+                {#if knowsUse}
+                  <span class="used">
+                    <span class="muted small">{t("Last used")}</span>
+                    <span class="small">{app.lastUsed === null ? t("unknown") : formatDate(app.lastUsed)}</span>
+                  </span>
+                {/if}
               </button>
               <span class="action">
                 {#if app.removal === "trash" || mustQuit(app)}
@@ -234,7 +272,7 @@
                   <div class="path-row">
                     <span class="kind">{t("App")}</span>
                     <span class="mono path">{shortPath(app.path, ui.home)}</span>
-                    <span class="num">{formatBytes(app.size)}</span>
+                    <span class="num">{dataText(app.size)}</span>
                     {@render reveal(app.path)}
                   </div>
                 {/if}
@@ -400,6 +438,10 @@
   }
 
   .none {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
     padding: 20px;
     text-align: center;
     overflow-wrap: anywhere;
@@ -442,6 +484,36 @@
     background: none;
     text-align: left;
     outline-offset: -2px;
+  }
+
+  .main.no-dates {
+    grid-template-columns: 14px minmax(0, 1fr) 190px;
+  }
+
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .filters button {
+    padding: 4px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .filters button:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .filters button.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
   }
 
   .chevron {
@@ -553,7 +625,8 @@
       grid-template-columns: minmax(0, 1fr) 128px;
     }
 
-    .main {
+    .main,
+    .main.no-dates {
       grid-template-columns: 14px minmax(0, 1fr) auto;
       gap: 2px 10px;
     }

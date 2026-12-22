@@ -651,3 +651,9 @@ pinned to `~1.10.5`.
 Scans and searches replace one another, but a clean or an undo that is running is never cancelled by
 another command. The new one is refused with a message, before it changes anything: a refused clean
 keeps its preview. The check is in the engine side of the app, so it does not depend on the interface.
+
+## D65 — A page fails alone
+
+Two rows with the same key stop Svelte while it draws, and the page before stays on screen under a sidebar
+that already moved on. Ids are therefore made unique in the engine and again where the interface receives
+them, and each page has an error boundary, so a mistake nobody foresaw costs one page and not the app.

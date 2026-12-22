@@ -2935,7 +2935,7 @@ dependencies = [
 
 [[package]]
 name = "spacerise"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "spacerise-app"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "spacerise-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "blake3",

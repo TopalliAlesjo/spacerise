@@ -1,13 +1,18 @@
+<script lang="ts" module>
+  import * as api from "../lib/api";
+
+  // Kept while the app is open: coming back shows the last answer at once, then the new one.
+  let report = $state<api.MemoryReport | null>(null);
+</script>
+
 <script lang="ts">
   import { t, th, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
   import StartupList from "../components/StartupList.svelte";
-  import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
   import { memoryOptions, ui } from "../lib/app.svelte";
 
-  let report = $state<api.MemoryReport | null>(null);
   let error = $state("");
   let showBackground = $state(false);
   let confirming = $state<api.AppMemory | null>(null);

@@ -1,20 +1,26 @@
+<script lang="ts" module>
+  import * as api from "../lib/api";
+
+  // Kept while the app is open: coming back shows the last answer at once, then the new one.
+  let disks = $state<api.DiskInfo[]>([]);
+  let folders = $state<api.UserFolders | null>(null);
+  let fda = $state<api.AccessStatus>("notApplicable");
+  let loading = $state(true);
+  let trends = $state<Record<string, api.DiskPoint[]>>({});
+</script>
+
 <script lang="ts">
   import { t, th, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
   import Sparkline from "../components/Sparkline.svelte";
   import FdaBanner from "../components/FdaBanner.svelte";
-  import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
   import { scanState, startScan } from "../lib/app.svelte";
   import { cleanState } from "../lib/clean.svelte";
   import { chooseAndScan, freeUpSpace } from "../lib/commands.svelte";
   import { almostFull, recentPoints } from "../lib/disks";
 
-  let disks = $state<api.DiskInfo[]>([]);
-  let folders = $state<api.UserFolders | null>(null);
-  let fda = $state<api.AccessStatus>("notApplicable");
-  let loading = $state(true);
   let error = $state("");
 
   $effect(() => {
@@ -30,7 +36,6 @@
 
   // Free space over time. Read after the disks, because reading them records today's point.
   // It is an extra: if it cannot be read, the page simply does without.
-  let trends = $state<Record<string, api.DiskPoint[]>>({});
   $effect(() => {
     if (loading) return;
     api
@@ -50,7 +55,10 @@
           { label: "Home", path: folders.home },
           { label: "Downloads", path: folders.downloads },
           { label: "Desktop", path: folders.desktop },
-        ].filter((f): f is { label: string; path: string } => !!f.path)
+        ]
+          .filter((f): f is { label: string; path: string } => !!f.path)
+          // Linux can name the home folder as Downloads or Desktop.
+          .filter((f, i, all) => all.findIndex((o) => o.path === f.path) === i)
       : [],
   );
 </script>

@@ -1,11 +1,24 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
-  import { NAV_GROUPS, PAGES, ui, setTheme, type Theme } from "../lib/app.svelte";
+  import { NAV_GROUPS, PAGES, scanState, ui, setTheme, type Theme, type View } from "../lib/app.svelte";
+
+  import { cleanState } from "../lib/clean.svelte";
+  import { appsState } from "../lib/apps.svelte";
+  import { duplicateFinder, emptyFinder, fileFinders } from "../lib/finders.svelte";
 
   let { onQuickActions }: { onQuickActions: () => void } = $props();
 
   const mod = $derived(ui.os === "macos" ? "⌘" : "Ctrl+");
+
+  /** Pages with a search under way: it goes on while the user is on another page. */
+  const working = $derived<Partial<Record<View, boolean>>>({
+    scan: scanState.status === "scanning",
+    clean: cleanState.status === "running",
+    apps: appsState.loading,
+    large: fileFinders.large.state.running || fileFinders.old.state.running || emptyFinder.state.running,
+    duplicates: duplicateFinder.state.running,
+  });
 
   const themes: { value: Theme; icon: string; label: string }[] = [
     { value: "system", icon: "monitor", label: "System theme" },
@@ -46,6 +59,7 @@
             >
               <Icon name={item.icon} />
               {t(item.label)}
+              {#if working[item.view]}<span class="working" role="img" aria-label={t("in progress")}></span>{/if}
             </button>
           </li>
         {/each}
@@ -175,6 +189,28 @@
   li button.active {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+
+  .working {
+    width: 12px;
+    height: 12px;
+    margin-left: auto;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    animation: turn 0.9s linear infinite;
+  }
+
+  li button.active .working {
+    border-color: var(--surface);
+    border-top-color: var(--accent);
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .footer {

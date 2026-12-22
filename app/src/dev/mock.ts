@@ -136,7 +136,7 @@ function removeByPath(target: string) {
 
 // ── Scenarios ────────────────────────────────────────────────────────────────
 // Chosen in the address, for example `/?apps=300&disk=full&slow`:
-//   apps=300|empty|error · disk=full · history=none|one · folders=empty|error|many · slow
+//   apps=300|empty|error|twice|windows|broken · disk=full · history=none|one · folders=empty|error|many · slow
 //   undo=ok|error · export=error|cancel · dll=error · preview=error · quit=error · refuse
 const scenario = new URLSearchParams(location.search);
 const is = (name: string, value: string) => scenario.get(name) === value;
@@ -186,6 +186,13 @@ function mockApps(): AppView[] {
     app("Company VPN", 210e6, 3e6, 1, { removal: "none", reason: "installed for all users or from the App Store: remove it in Finder" }),
     app("Windows Game Launcher", 5.4e9, 80e6, 90, { removal: "none", reason: "14 DLL or driver files to verify by hand" }),
   ];
+  // As Windows lists a Store app that was just updated: two entries, one id.
+  if (is("apps", "twice")) list.push(app("Calculator", 0, 0, null, { id: "Store:Calc", removal: "system", path: null }), app("Calculator", 0, 0, null, { id: "Store:Calc", version: "4.2.2", removal: "system", path: null }));
+  // An answer the page cannot draw: it must fail alone.
+  if (is("apps", "broken")) list.push(app("Broken", 1e6, 0, 1, { data: null as unknown as [] }));
+  // Windows knows neither the last use nor, for Store apps, the size.
+  if (is("apps", "windows"))
+    return list.slice(0, 8).map((a, i) => ({ ...a, id: `HKLM:${a.name}`, path: i % 2 ? null : a.path, size: i % 2 ? 0 : a.size, dataSize: 0, data: [], lastUsed: null, running: false, removal: "system", reason: null, startupItems: [], dataReason: null }));
   const wanted = Number(scenario.get("apps")) || 0;
   for (let i = list.length; i < wanted; i++) list.push(app(`Demo app ${i}`, ((i * 7919) % 900) * 1e6 + 1e6, ((i * 104_729) % 400) * 1e6, (i * 37) % 700));
   return list;

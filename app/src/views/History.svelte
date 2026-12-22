@@ -1,15 +1,20 @@
+<script lang="ts" module>
+  import * as api from "../lib/api";
+
+  // Kept while the app is open: coming back shows the last answer at once, then the new one.
+  let records = $state<api.HistoryRecord[]>([]);
+  let loading = $state(true);
+</script>
+
 <script lang="ts">
   import { t, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import * as api from "../lib/api";
   import { formatBytes, formatCount, formatDateTime, shortPath } from "../lib/format";
   import { openTrash, preview, restores, ui, undoClean } from "../lib/app.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
   import RestoreResult from "../components/RestoreResult.svelte";
 
-  let records = $state<api.HistoryRecord[]>([]);
-  let loading = $state(true);
   let error = $state("");
   const open = new SvelteSet<string>();
 

@@ -328,6 +328,7 @@ fn is_data_location(path: &Path, home: &Path, id: &str) -> bool {
 pub fn list_apps(guard: &SafetyGuard, cancel: &CancelToken) -> Result<Vec<AppEntry>> {
     let mut apps = look(guard, Some(cancel))?;
     cancel.check()?;
+    keep_unique_ids(&mut apps);
     apps.sort_by(|a, b| {
         b.total_size()
             .cmp(&a.total_size())
@@ -341,6 +342,13 @@ pub fn list_apps(guard: &SafetyGuard, cancel: &CancelToken) -> Result<Vec<AppEnt
 /// (DLLs) is not known yet. Much faster than [`list_apps`].
 pub fn find_apps(guard: &SafetyGuard) -> Result<Vec<AppEntry>> {
     look(guard, None)
+}
+
+/// Keeps the first app with each id. An id is how the app is found again, and the interface
+/// cannot show a list where two rows have the same one.
+fn keep_unique_ids(apps: &mut Vec<AppEntry>) {
+    let mut seen = std::collections::HashSet::new();
+    apps.retain(|app| seen.insert(app.id.clone()));
 }
 
 /// Lists the apps, measuring them when there is a token to stop it with.

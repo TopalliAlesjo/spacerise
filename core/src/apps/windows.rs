@@ -136,11 +136,19 @@ fn store_app(package: &str, display_name: Option<&str>, folder: &str) -> Option<
     })
 }
 
+/// `1.10.0` as numbers, so that it is newer than `1.9.0`.
+fn version_parts(app: &AppEntry) -> Vec<u64> {
+    let version = app.version.as_deref().unwrap_or_default();
+    version.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+
 /// Windows lists some apps twice (64 and 32 bit, or for all users and for one).
 fn without_duplicates(mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
     let mut seen = std::collections::HashSet::new();
-    // The entry with a folder says more.
-    apps.sort_by_key(|a| a.path.is_none());
+    // The entry with a folder says more; of the others, the newest version comes first.
+    apps.sort_by_cached_key(|a| (a.path.is_none(), std::cmp::Reverse(version_parts(a))));
+    // An updated Store app keeps its old package for a while, with the same id.
+    super::keep_unique_ids(&mut apps);
     apps.retain(|a| {
         seen.insert((
             a.name.to_lowercase(),
@@ -422,6 +430,20 @@ mod tests {
         let left = without_duplicates(both.to_vec());
         assert_eq!(left.len(), 1);
         assert!(left[0].path.is_some());
+    }
+
+    #[test]
+    fn a_store_app_with_an_old_package_is_shown_once_with_its_newest_version() {
+        let packages = [
+            "Vendor.Player_1.9.0.0_x64__abc",
+            "Vendor.Player_1.10.0.0_x64__abc",
+            "Vendor.Player_1.10.0.0_x86__abc",
+        ];
+        let folder = r"C:\Program Files\WindowsApps\x";
+        let apps = packages.map(|p| store_app(p, None, folder).unwrap());
+        let left = without_duplicates(apps.to_vec());
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].version.as_deref(), Some("1.10.0.0"));
     }
 
     #[test]

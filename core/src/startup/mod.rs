@@ -377,6 +377,10 @@ pub fn list_startup_items() -> Vec<StartupItem> {
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let mut items: Vec<StartupItem> = Vec::new();
 
+    // Two files can describe the same service: the system uses one of them.
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|item| seen.insert(item.id.clone()));
+
     let processes = running_processes();
     for item in &mut items {
         item.find_processes(&processes);

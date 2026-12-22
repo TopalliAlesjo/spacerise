@@ -35,8 +35,15 @@
   const safeSuggested = $derived(suggested.filter((i) => i.suggestion?.risk === "safe"));
   const enabledCount = $derived(items?.filter((i) => i.enabled).length ?? 0);
   // Programs without a suggestion are many on some systems: show them on request.
-  const shown = $derived(items ? (showAll ? items : items.filter((i) => i.suggestion || i.running)) : []);
+  const shown = $derived(items ? (showAll ? items : items.filter((i) => i.suggestion || i.running || i.uncertain)) : []);
   const hiddenCount = $derived((items?.length ?? 0) - shown.length);
+
+  function turnedOffText(item: api.StartupItem): string {
+    if (item.running) return "{name} will no longer start by itself and was stopped.";
+    return item.uncertain
+      ? "{name} will no longer start by itself. It was not stopped: if it is running, it may go on until you restart the computer."
+      : "{name} will no longer start by itself.";
+  }
 
   async function toggle(item: api.StartupItem) {
     busy = item.id;
@@ -45,7 +52,7 @@
       const turningOff = item.enabled;
       await api.setStartupEnabled(item.id, !turningOff, turningOff);
       message = turningOff
-        ? t(item.running ? "{name} will no longer start by itself and was stopped." : "{name} will no longer start by itself.", { name: item.name })
+        ? t(turnedOffText(item), { name: item.name })
         : t("{name} will start by itself again.", { name: item.name });
       await load();
     } catch (e) {
@@ -74,17 +81,22 @@
     confirmBulk = false;
     message = "";
     let done = 0;
+    let uncertain = 0;
     for (const item of safeSuggested) {
       busy = item.id;
       try {
         await api.setStartupEnabled(item.id, false, true);
         done += 1;
+        if (item.uncertain) uncertain += 1;
       } catch (e) {
         error = api.errorMessage(e);
       }
     }
     busy = null;
     message = tn(done, "{count} program will no longer start by itself.", "{count} programs will no longer start by themselves.", { count: done });
+    if (uncertain > 0) {
+      message += " " + tn(uncertain, "{count} of them was not stopped and may run until you restart the computer.", "{count} of them were not stopped and may run until you restart the computer.", { count: uncertain });
+    }
     await load();
   }
 </script>
@@ -104,12 +116,12 @@
     <div>
       {@html th(enabledCount === 1 ? "<strong>{count} program</strong> starts by itself." : "<strong>{count} programs</strong> start by themselves.", { count: enabledCount })}
       {#if suggested.length > 0}
-        <span class="muted">{t("{count} of them are usually not needed all the time.", { count: suggested.length })}</span>
+        <span class="muted">{tn(suggested.length, "{count} of them is usually not needed all the time.", "{count} of them are usually not needed all the time.", { count: suggested.length })}</span>
       {/if}
     </div>
     {#if safeSuggested.length > 0}
       <button class="btn primary small" onclick={() => (confirmBulk = true)} disabled={busy !== null}>
-        {t("Turn off {count} suggested", { count: safeSuggested.length })}
+        {tn(safeSuggested.length, "Turn off {count} suggested program", "Turn off {count} suggested programs", { count: safeSuggested.length })}
       </button>
     {/if}
   </div>
@@ -136,7 +148,7 @@
           {/if}
         </div>
         <span class="mem">
-          {#if item.running}<span class="dot" aria-hidden="true"></span>{formatBytes(item.memory)}{:else}<span class="muted small">{t("not running")}</span>{/if}
+          {#if item.running}<span class="dot" aria-hidden="true"></span>{formatBytes(item.memory)}{:else if item.uncertain}<span class="muted small" title={t("A program with the same name is running, but it may be another one.")}>{t("May be running")}</span>{:else}<span class="muted small">{t("not running")}</span>{/if}
         </span>
         <span class="actions">
           {#if item.running && item.canChange}
@@ -159,7 +171,7 @@
   </ul>
   {#if hiddenCount > 0 || showAll}
     <button class="btn small ghost more" onclick={() => (showAll = !showAll)}>
-      {showAll ? t("Show suggested and running only") : t("Show {count} more", { count: hiddenCount })}
+      {showAll ? t("Show suggested and running only") : tn(hiddenCount, "Show {count} more program", "Show {count} more programs", { count: hiddenCount })}
     </button>
   {/if}
   <p class="muted small explain">
@@ -173,9 +185,12 @@
     <div class="sheet">
       <h2 id="bulk-title">{tn(safeSuggested.length, "Turn off {count} program?", "Turn off {count} programs?", { count: safeSuggested.length })}</h2>
       <p class="muted">{t("They will stop now and no longer start by themselves. You can turn each one back on here.")}</p>
+      {#if safeSuggested.some((i) => i.uncertain)}
+        <p class="muted">{t("Those that may be running are not stopped: they may run until you restart the computer.")}</p>
+      {/if}
       <ul class="bulk">
         {#each safeSuggested as item (item.id)}
-          <li><strong>{item.name}</strong> <span class="muted small">— {item.suggestion ? startupReason(item.suggestion.name, item.suggestion.reason) : ""}</span></li>
+          <li><strong>{item.name}</strong>{#if item.uncertain}{" "}<span class="muted small">({t("May be running")})</span>{/if} <span class="muted small">— {item.suggestion ? startupReason(item.suggestion.name, item.suggestion.reason) : ""}</span></li>
         {/each}
       </ul>
       <div class="dialog-actions">

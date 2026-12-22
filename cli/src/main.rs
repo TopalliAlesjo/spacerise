@@ -1,7 +1,16 @@
 //! Spacerise command-line interface.
+//!
+//! Exit codes: 0 when the command did what was asked, 1 when it failed (including a clean
+//! where something failed or nothing could be cleaned), 2 for wrong arguments.
 
-mod commands;
+// `println!` panics when the output is closed (`| head`): use `outln!` and `errln!`.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
+#[macro_use]
 mod output;
+mod commands;
+
+use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -52,15 +61,35 @@ enum Command {
     Info,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let cli = Cli::parse();
+    run(&cli).unwrap_or_else(|e| {
+        errln!("Error: {}", output::safe_lines(&error_text(&e)));
+        ExitCode::FAILURE
+    })
+}
+
+/// An error and its causes on one line, leaving out causes that a message already includes.
+fn error_text(error: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in error.chain().map(ToString::to_string) {
+        if text.is_empty() {
+            text = cause;
+        } else if !text.contains(&cause) {
+            text = format!("{text}: {cause}");
+        }
+    }
+    text
+}
+
+fn run(cli: &Cli) -> Result<ExitCode> {
     match &cli.command {
+        Command::Clean(args) => return commands::clean::run_clean(args, cli.json),
+        Command::Remove(args) => return commands::clean::run_remove(args, cli.json),
         Command::Scan(args) => commands::scan::run(args, cli.json),
         Command::Disks => commands::disks::run(cli.json),
         Command::Rules(args) => commands::rules::run(args, cli.json),
         Command::Analyze(args) => commands::analyze::run(args, cli.json),
-        Command::Clean(args) => commands::clean::run_clean(args, cli.json),
-        Command::Remove(args) => commands::clean::run_remove(args, cli.json),
         Command::Duplicates(args) => commands::finders::run_duplicates(args, cli.json),
         Command::Large(args) => commands::finders::run_large(args, cli.json),
         Command::Old(args) => commands::finders::run_old(args, cli.json),
@@ -69,15 +98,16 @@ fn main() -> Result<()> {
         Command::Startup(command) => commands::startup::run(command, cli.json),
         Command::History(args) => commands::history::run(args, cli.json),
         Command::Info => print_info(cli.json),
-    }
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn print_info(json: bool) -> Result<()> {
     let info = spacerise_core::engine_info();
     if json {
-        println!("{}", serde_json::to_string_pretty(&info)?);
+        outln!("{}", serde_json::to_string_pretty(&info)?);
     } else {
-        println!("Spacerise engine {} ({})", info.version, info.os);
+        outln!("Spacerise engine {} ({})", info.version, info.os);
     }
     Ok(())
 }
@@ -90,6 +120,17 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn errors_name_each_cause_once() {
+        let io = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+        let error =
+            anyhow::Error::new(spacerise_core::Error::io("/x", io)).context("could not scan /x");
+        assert_eq!(
+            error_text(&error),
+            "could not scan /x: I/O error at /x: no such file"
+        );
     }
 
     #[test]

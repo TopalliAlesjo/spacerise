@@ -5,6 +5,8 @@ use clap::Args;
 use serde::Serialize;
 use spacerise_core::rules::{Category, Rule, RuleSet, user_rules_dir};
 
+use crate::output::{safe, safe_lines};
+
 #[derive(Debug, Args)]
 pub struct RulesArgs {
     /// Show where rule files are loaded from.
@@ -28,16 +30,16 @@ pub fn run(args: &RulesArgs, json: bool) -> Result<()> {
             warnings: &set.warnings,
             user_rules_dir: user_rules_dir(),
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        outln!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
     if args.paths {
-        println!("Bundled rules: built into Spacerise (core/rules/*.toml in the source).");
+        outln!("Bundled rules: built into Spacerise (core/rules/*.toml in the source).");
         match user_rules_dir() {
-            Some(dir) => println!("Your own rules: {}/*.toml", dir.display()),
-            None => println!("Your own rules: no config folder on this system."),
+            Some(dir) => outln!("Your own rules: {}/*.toml", dir.display()),
+            None => outln!("Your own rules: no config folder on this system."),
         }
-        println!();
+        outln!();
     }
     for category in Category::ALL {
         let rules: Vec<&Rule> = set
@@ -48,18 +50,23 @@ pub fn run(args: &RulesArgs, json: bool) -> Result<()> {
         if rules.is_empty() {
             continue;
         }
-        println!("{} [{}]", category.label(), category.id());
+        outln!("{} [{}]", category.label(), category.id());
         for rule in rules {
-            println!("  {:<8} {:<32} {}", rule.risk.label(), rule.id, rule.name);
+            outln!(
+                "  {:<8} {:<32} {}",
+                rule.risk.label(),
+                safe(&rule.id),
+                safe(&rule.name)
+            );
         }
-        println!();
+        outln!();
     }
     for warning in &set.warnings {
-        eprintln!("warning: {warning}");
+        errln!("warning: {}", safe_lines(warning));
     }
-    println!(
+    outln!(
         "Use a category id, a rule id or a short name with `spacerise analyze` and `spacerise clean`,"
     );
-    println!("for example: spacerise clean --category node_modules --dry-run");
+    outln!("for example: spacerise clean --category node_modules --dry-run");
     Ok(())
 }

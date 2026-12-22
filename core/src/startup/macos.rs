@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{
-    StartupItem, StartupKind, display_name, parse_launchctl_disabled, parse_launchctl_list,
+    Launch, StartupItem, StartupKind, display_name, parse_launchctl_disabled, parse_launchctl_list,
 };
 use crate::process::run;
 use crate::{Error, Result};
@@ -38,6 +38,7 @@ fn launchctl(args: &[&str]) -> Result<String> {
 struct Agent {
     label: String,
     program: String,
+    args: Vec<String>,
     disabled_in_plist: bool,
     path: PathBuf,
 }
@@ -46,17 +47,19 @@ fn read_agent(path: &Path) -> Option<Agent> {
     let value = plist::Value::from_file(path).ok()?;
     let dict = value.as_dictionary()?;
     let label = dict.get("Label")?.as_string()?.to_string();
+    let mut words: Vec<String> = dict
+        .get("ProgramArguments")
+        .and_then(plist::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_string().map(str::to_string))
+        .collect();
+    let first = (!words.is_empty()).then(|| words.remove(0));
     let program = dict
         .get("Program")
         .and_then(plist::Value::as_string)
         .map(str::to_string)
-        .or_else(|| {
-            dict.get("ProgramArguments")
-                .and_then(plist::Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(plist::Value::as_string)
-                .map(str::to_string)
-        })
+        .or(first)
         .unwrap_or_default();
     let disabled_in_plist = dict
         .get("Disabled")
@@ -65,6 +68,7 @@ fn read_agent(path: &Path) -> Option<Agent> {
     Some(Agent {
         label,
         program,
+        args: words,
         disabled_in_plist,
         path: path.to_path_buf(),
     })
@@ -114,6 +118,7 @@ pub(super) fn list() -> Vec<StartupItem> {
                 agent.program.clone(),
                 enabled,
             );
+            item.launch = Launch::new(&agent.program, agent.args);
             item.source = Some(agent.path);
             if let Some(pid) = running.get(&agent.label) {
                 item.running = true;

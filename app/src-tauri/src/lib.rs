@@ -18,6 +18,7 @@ pub fn run() {
             system::full_disk_access,
             system::open_full_disk_access_settings,
             system::reveal_path,
+            system::open_trash,
             scan::start_scan,
             scan::cancel_operation,
             scan::current_scan,

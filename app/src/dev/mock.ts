@@ -2,7 +2,7 @@
 // It answers the same commands as the Rust side with fake, deterministic data, so the
 // interface can be built and reviewed without touching real files or OS permissions.
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { NodeView, TreemapNode } from "../lib/api";
+import type { NodeView, ToVerify, TreemapNode } from "../lib/api";
 
 interface FakeNode {
   id: number;
@@ -47,6 +47,23 @@ folder(root, "Downloads", 12, 300_000_000);
 folder(root, "Music", 6, 200_000_000);
 add("big-backup.dmg", "file", root, 7_300_000_000);
 add("notes.txt", "file", root, 4_200);
+// DLL files "to verify": alone, in upper case, and inside a folder.
+add("RenderEngine.DLL", "file", root, 620_000_000);
+const oldGame = add("OldGame", "dir", root);
+add("game-data.zip", "file", oldGame, 900_000_000);
+const oldGameBin = add("bin", "dir", oldGame);
+add("physics.dll", "file", oldGameBin, 48_000_000);
+add("Audio.DLL", "file", oldGameBin, 22_000_000);
+add("driver.sys", "file", oldGameBin, 3_000_000);
+
+const VERIFY = /[^\\/]\.(dll|ocx|sys|drv|cpl)$/i;
+
+/** DLL files at or under a node, like the backend guard finds them. */
+function verifyFiles(id: number): string[] {
+  const n = nodes[id];
+  if (n.kind === "file") return VERIFY.test(n.name) ? [path(id)] : [];
+  return n.children.flatMap(verifyFiles);
+}
 
 function total(id: number): number {
   const n = nodes[id];
@@ -124,12 +141,13 @@ let forceWithoutAsking = false;
 let keepScanHistory = true;
 let scans = 0;
 const startup = [
-  { id: "background:Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", name: "Xbox Game Bar", kind: "background-app", command: "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", enabled: true, canChange: true, note: null as string | null, running: true, memory: 182e6, pids: [4012], suggestion: { risk: "safe", name: "Xbox Game Bar", reason: "Game overlay for recording and chat. Not needed unless you record or stream games." } as { risk: string; name: string; reason: string } | null },
-  { id: "background:Microsoft.WindowsCalculator_8wekyb3d8bbwe", name: "Calculator", kind: "background-app", command: "Microsoft.WindowsCalculator_8wekyb3d8bbwe", enabled: true, canChange: true, note: null, running: true, memory: 41e6, pids: [5120], suggestion: { risk: "safe", name: "Calculator", reason: "Works the same when you open it; it does not need to run in the background." } },
-  { id: "run-user:Spotify", name: "Spotify", kind: "run-entry", command: "C:\\Users\\demo\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart", enabled: true, canChange: true, note: null, running: true, memory: 310e6, pids: [6001, 6002], suggestion: { risk: "safe", name: "Spotify", reason: "Opens Spotify at sign-in. It starts normally when you open it." } },
-  { id: "run-user:OneDrive", name: "OneDrive", kind: "run-entry", command: "C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background", enabled: true, canChange: true, note: null, running: true, memory: 96e6, pids: [7001], suggestion: { risk: "review", name: "OneDrive", reason: "Keeps your files in sync. Turn off only if you do not use OneDrive." } },
-  { id: "run-machine:SecurityHealth", name: "SecurityHealth", kind: "run-entry", command: "C:\\Windows\\system32\\SecurityHealthSystray.exe", enabled: true, canChange: false, note: "Part of the system", running: true, memory: 12e6, pids: [900], suggestion: null },
-  { id: "run-user:Logitech", name: "Logi Options+", kind: "run-entry", command: "C:\\Program Files\\LogiOptionsPlus\\logioptionsplus_agent.exe", enabled: true, canChange: true, note: null, running: false, memory: 0, pids: [] as number[], suggestion: null },
+  { id: "background:Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", name: "Xbox Game Bar", kind: "background-app", command: "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe", enabled: true, canChange: true, note: null as string | null, running: true, memory: 182e6, pids: [4012], uncertain: false, suggestion: { risk: "safe", name: "Xbox Game Bar", reason: "Game overlay for recording and chat. Not needed unless you record or stream games." } as { risk: string; name: string; reason: string } | null },
+  { id: "background:Microsoft.WindowsCalculator_8wekyb3d8bbwe", name: "Calculator", kind: "background-app", command: "Microsoft.WindowsCalculator_8wekyb3d8bbwe", enabled: true, canChange: true, note: null, running: true, memory: 41e6, pids: [5120], uncertain: false, suggestion: { risk: "safe", name: "Calculator", reason: "Works the same when you open it; it does not need to run in the background." } },
+  { id: "run-user:Spotify", name: "Spotify", kind: "run-entry", command: "C:\\Users\\demo\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart", enabled: true, canChange: true, note: null, running: true, memory: 310e6, pids: [6001, 6002], uncertain: false, suggestion: { risk: "safe", name: "Spotify", reason: "Opens Spotify at sign-in. It starts normally when you open it." } },
+  { id: "run-user:OneDrive", name: "OneDrive", kind: "run-entry", command: "C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background", enabled: true, canChange: true, note: null, running: true, memory: 96e6, pids: [7001], uncertain: false, suggestion: { risk: "review", name: "OneDrive", reason: "Keeps your files in sync. Turn off only if you do not use OneDrive." } },
+  { id: "run-machine:SecurityHealth", name: "SecurityHealth", kind: "run-entry", command: "C:\\Windows\\system32\\SecurityHealthSystray.exe", enabled: true, canChange: false, note: "Part of the system", running: true, memory: 12e6, pids: [900], uncertain: false, suggestion: null },
+  { id: "run-user:Logitech", name: "Logi Options+", kind: "run-entry", command: "C:\\Program Files\\LogiOptionsPlus\\logioptionsplus_agent.exe", enabled: true, canChange: true, note: null, running: false, memory: 0, pids: [] as number[], uncertain: false, suggestion: null },
+  { id: "startup-folder:Discord.lnk", name: "Discord", kind: "startup-folder", command: "C:\\Users\\demo\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Discord.lnk", enabled: true, canChange: true, note: null, running: false, memory: 0, pids: [], uncertain: true, suggestion: { risk: "safe", name: "Discord", reason: "Opens Discord at sign-in. It starts normally when you open it." } },
 ];
 function settingsView() {
   return {
@@ -176,7 +194,12 @@ export const handlers: Record<string, Handler> = {
   user_folders: () => ({ home: "/Users/demo", downloads: "/Users/demo/Downloads", desktop: "/Users/demo/Desktop" }),
   full_disk_access: () => "denied",
   open_full_disk_access_settings: () => null,
-  reveal_path: () => null,
+  reveal_path: (args) => {
+    // One path fails, to see how the interface reports it.
+    if (String(args.path).includes("holiday-copy")) throw "no longer exists";
+    return null;
+  },
+  open_trash: () => null,
   cancel_operation: () => null,
   current_scan: () => (scanned ? summary() : null),
   start_scan: async (args) => {
@@ -227,14 +250,23 @@ export const handlers: Record<string, Handler> = {
     const ids = args.itemIds as number[];
     const items = mockAnalysis().findings.flatMap((f) => f.items).filter((i) => ids.includes(i.id));
     return mockPlan(items, [
-      { label: "/Users/demo/Projects/app/build", path: "/Users/demo/Projects/app/build", message: "git: not ignored by .gitignore in /Users/demo/Projects/app", overridable: true },
-      { label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false },
+      { label: "/Users/demo/Projects/app/build", path: "/Users/demo/Projects/app/build", message: "git: not ignored by .gitignore in /Users/demo/Projects/app", overridable: true, verify: null },
+      { label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false, verify: null },
+      { label: "/Users/demo/Projects/plugin/build", path: "/Users/demo/Projects/plugin/build", message: "contains files to verify", overridable: false, verify: { count: 14, examples: ["/Users/demo/Projects/plugin/build/host.dll", "/Users/demo/Projects/plugin/build/x64/CODEC.DLL", "/Users/demo/Projects/plugin/build/x64/panel.cpl"] } },
     ]);
   },
   preview_paths: async (args) => {
     await sleep(200);
     const paths = args.paths as string[];
-    return mockPlan(paths.map((p, i) => ({ ...item(p, 1.5e9 / (i + 1), "review", "user", "system-cache") })), []);
+    const allowed: string[] = [];
+    const refused: unknown[] = [];
+    for (const p of paths) {
+      const node = nodes.find((n) => path(n.id) === p);
+      const found = node ? verifyFiles(node.id) : VERIFY.test(p) ? [p] : [];
+      if (found.length === 0) allowed.push(p);
+      else refused.push({ label: p, path: p, message: "contains files to verify", overridable: false, verify: { count: found.length, examples: found.slice(0, 3) } });
+    }
+    return mockPlan(allowed.map((p, i) => ({ ...item(p, 1.5e9 / (i + 1), "review", "user", "system-cache") })), refused);
   },
   plan_files: (args) => ({ files: Array.from({ length: 8 }, (_, i) => `/Users/demo/Projects/old-site/node_modules/pkg-${args.index}/file-${i}.js`), truncated: true }),
   execute_clean: async (args) => {
@@ -246,8 +278,8 @@ export const handlers: Record<string, Handler> = {
     }
     const mode = args.mode as string;
     const results = plan.entries.map((e) => ({
-      label: e.label, path: e.label, size: e.size, ruleId: e.ruleId,
-      outcome: mode === "dryRun" ? { status: "skipped", reason: "dry run" } : e.permanent && !args.confirmPermanent ? { status: "skipped", reason: "permanent action not confirmed" } : { status: mode === "permanent" ? "deleted" : "trashed" },
+      label: e.label, path: e.label, size: e.size, ruleId: e.ruleId, partlyFreed: 0,
+      outcome: mode === "dryRun" ? { status: "skipped", reason: "dry run" } : e.permanent && !args.confirmPermanent ? { status: "skipped", reason: "permanent action not confirmed" } : { status: mode === "permanent" || e.permanent ? "deleted" : "trashed" },
     }));
     const cleaned = results.filter((r) => r.outcome.status === "trashed" || r.outcome.status === "deleted");
     const report = { mode, startedAt: Math.floor(Date.now() / 1000), durationMs: 900, freedBytes: cleaned.reduce((s, r) => s + r.size, 0), cleaned: cleaned.length, skipped: results.length - cleaned.length, failed: 0, results };
@@ -293,7 +325,7 @@ export const handlers: Record<string, Handler> = {
     lastPlan = { entries };
     const total = entries.reduce((s, e) => s + e.size, 0);
     const permanent = entries.filter((e) => e.permanent).reduce((s, e) => s + e.size, 0);
-    return { planId: Date.now(), entries, refused: [{ label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false }], totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
+    return { planId: Date.now(), entries, refused: [{ label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false, verify: null }], totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
   },
   protect_folder: (args) => {
     protectedFolders.push(args.path as string);
@@ -357,6 +389,7 @@ export const handlers: Record<string, Handler> = {
     return { roots: ["/Users/demo/Downloads", "/Users/demo/Desktop"], files: [
       { path: "/Users/demo/Downloads/Xcode_15.xip", size: 7.1e9, mtime: 1_690_000_000, lastUsed: 1_690_000_000, fileType: "installer" },
       { path: "/Users/demo/Downloads/old-installer.dmg", size: 320e6, mtime: 1_700_000_000, lastUsed: 1_700_100_000, fileType: "disk-image" },
+      { path: "/Users/demo/Downloads/PrinterDriver.SYS", size: 12e6, mtime: 1_690_000_000, lastUsed: 1_690_000_000, fileType: "other" },
     ] };
   },
   duplicates: async (args) => {
@@ -369,6 +402,8 @@ export const handlers: Record<string, Handler> = {
     const groups = [
       group(1.2e9, "a1b2c3d4e5f60718", ["/Users/demo/Movies/holiday.mov", "/Users/demo/Downloads/holiday (1).mov", "/Users/demo/Desktop/holiday-copy.mov"]),
       group(48e6, "0f1e2d3c4b5a6978", ["/Users/demo/Documents/report.pdf", "/Users/demo/Downloads/report.pdf"]),
+      group(30e6, "1122334455667788", ["/Users/demo/OldGame/bin/codec.dll", "/Users/demo/Downloads/CODEC.DLL"]),
+      group(9e6, "8877665544332211", ["/Users/demo/Desktop/helper-backup.bin", "/Users/demo/OldGame/bin/helper.Dll", "/Users/demo/Downloads/helper-copy.bin"]),
     ];
     return { groups, filesConsidered: 12_000, filesHashed: 40, wasted: groups.reduce((s, g) => s + g.wasted, 0), durationMs: 2100 };
   },
@@ -398,8 +433,8 @@ function item(label: string, size: number, risk: string, ruleId: string, categor
   const action: Record<string, string> = { type: "delete", path: label };
   return { id: nextItem++, label, action, size, files: Math.round(size / 40_000), newestMtime: 1_700_000_000, risk, permanent: false, ruleId, category, ...extra };
 }
-function finding(rule: Record<string, unknown>, items: ReturnType<typeof item>[], error: string | null = null) {
-  return { rule, items, size: items.reduce((s, i) => s + i.size, 0), error, skippedRecent: 2 };
+function finding(rule: Record<string, unknown>, items: ReturnType<typeof item>[], error: string | null = null, toVerify: ToVerify[] = []) {
+  return { rule, items, size: items.reduce((s, i) => s + i.size, 0), error, skippedRecent: 2, skippedProtected: 1, toVerify };
 }
 function mockAnalysis() {
   nextItem = 0;
@@ -411,6 +446,13 @@ function mockAnalysis() {
     finding({ id: "common.node-modules", name: "node_modules", description: "Installed JavaScript dependencies. Run `npm install` to get them back.", category: "dev-artifacts", risk: "safe" }, [
       item("/Users/demo/Projects/old-site/node_modules", 640e6, "safe", "common.node-modules", "dev-artifacts"),
       item("/Users/demo/Projects/experiment/node_modules", 310e6, "safe", "common.node-modules", "dev-artifacts"),
+    ], null, [
+      { path: "/Users/demo/Projects/desktop-app/node_modules", size: 410e6, count: 5, examples: ["/Users/demo/Projects/desktop-app/node_modules/electron/ffmpeg.dll", "/Users/demo/Projects/desktop-app/node_modules/electron/LIBEGL.DLL", "/Users/demo/Projects/desktop-app/node_modules/addon/build/helper.dll"] },
+    ]),
+    // Only DLL files: no items to clean.
+    finding({ id: "common.rust-target", name: "Rust build folders (target)", description: "Compiled output.", category: "dev-artifacts", risk: "safe" }, [], null, [
+      { path: "/Users/demo/Projects/plugin/target", size: 1.2e9, count: 1, examples: ["/Users/demo/Projects/plugin/target/release/plugin.dll"] },
+      { path: "/Users/demo/Library/Caches/installer/SETUP.DLL", size: 8e6, count: 1, examples: ["/Users/demo/Library/Caches/installer/SETUP.DLL"] },
     ]),
     finding({ id: "common.python-venv", name: "Python virtual environments (.venv)", description: "Project-local Python installs.", category: "dev-artifacts", risk: "review", note: "Packages you installed by hand will need to be reinstalled." }, [
       item("/Users/demo/Projects/ml/.venv", 1.4e9, "review", "common.python-venv", "dev-artifacts"),

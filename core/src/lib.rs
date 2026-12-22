@@ -5,9 +5,11 @@
 
 pub mod analyze;
 pub mod clean;
+mod delete;
 pub mod disks;
 pub mod error;
 pub mod finders;
+pub mod inspect;
 pub mod memory;
 pub mod paths;
 pub mod permissions;

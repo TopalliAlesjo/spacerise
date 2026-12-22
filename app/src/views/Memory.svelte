@@ -103,9 +103,9 @@
       </div>
     </div>
 
-    <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>{t("Running apps")}</button>
-      <button role="tab" aria-selected={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>{t("Startup & background")}</button>
+    <div class="tabs" role="group" aria-label={t("Memory")}>
+      <button aria-pressed={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>{t("Running apps")}</button>
+      <button aria-pressed={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>{t("Startup & background")}</button>
     </div>
 
     {#if tab === "startup"}
@@ -246,6 +246,8 @@
 
   .toolbar {
     display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
     justify-content: space-between;
     align-items: center;
     margin-top: 6px;
@@ -275,6 +277,32 @@
     align-items: center;
     gap: 12px;
     padding: 7px 16px;
+  }
+
+  @media (max-width: 900px) {
+    .apps li {
+      grid-template-columns: minmax(0, 1fr) 76px 110px;
+      gap: 0 12px;
+    }
+
+    .apps .share {
+      display: none;
+    }
+
+    .apps .procs {
+      grid-area: 2 / 1;
+    }
+
+    .apps .procs:empty {
+      display: none;
+    }
+
+    .apps .action {
+      grid-column: 3;
+      grid-row: 1;
+      white-space: normal;
+      text-align: right;
+    }
   }
 
   .apps li:hover {

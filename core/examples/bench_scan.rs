@@ -1,10 +1,12 @@
-//! Measures scan speed and tree memory on a real directory.
+//! Measures scan speed, the safety guard's folder inspection and tree memory on a real
+//! directory. Changes nothing.
 //!
 //! Usage: `cargo run --release -p spacerise-core --example bench_scan -- <dir> [runs]`
 
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
+use spacerise_core::inspect::inspect;
 use spacerise_core::scan::{CancelToken, ScanOptions, scan};
 use spacerise_core::size::format_bytes;
 
@@ -31,6 +33,14 @@ fn main() -> Result<()> {
         );
     }
     println!("best: {best:.2}s");
+    // The guard inspects each folder once for the preview and once right before cleaning.
+    let mut best = f64::MAX;
+    for _ in 0..runs {
+        let started = std::time::Instant::now();
+        inspect(&dir, &CancelToken::new())?;
+        best = best.min(started.elapsed().as_secs_f64());
+    }
+    println!("inspection, best: {best:.3}s");
     // Memory the app keeps while the space map is open: one tree, held after the scan.
     let tree = scan(&ScanOptions::new(&dir), &CancelToken::new(), |_| {})?;
     println!(

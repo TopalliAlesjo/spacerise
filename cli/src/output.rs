@@ -1,8 +1,144 @@
 //! Small helpers for human-readable terminal output.
 
-use std::io::{IsTerminal, Write};
+use std::borrow::Cow;
+use std::fmt::Arguments;
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub use spacerise_core::size::format_bytes;
+
+/// Exit code to use when the reader of our output goes away.
+static CLOSED_EXIT: AtomicU8 = AtomicU8::new(0);
+
+/// Sets what a closed output means from now on: 0 while only reporting (`spacerise large |
+/// head` is fine), 1 while a clean still waits for its preview or confirmation to be seen.
+pub fn on_closed_output(code: u8) {
+    CLOSED_EXIT.store(code, Ordering::Relaxed);
+}
+
+/// Writes to standard output. Unlike `print!` it never panics: when nobody reads the output
+/// any more (`| head`) or it cannot be written, the program ends here, so nothing that
+/// follows, such as a clean whose preview was cut short, can happen.
+pub fn write_out(args: Arguments<'_>, newline: bool) {
+    let mut out = std::io::stdout().lock();
+    let result = out.write_fmt(args).and_then(|()| {
+        if newline {
+            out.write_all(b"\n")
+        } else {
+            out.flush()
+        }
+    });
+    if let Err(e) = result {
+        output_failed(&e);
+    }
+}
+
+/// Makes sure everything printed so far was really written.
+pub fn flush() {
+    if let Err(e) = std::io::stdout().lock().flush() {
+        output_failed(&e);
+    }
+}
+
+fn output_failed(error: &std::io::Error) -> ! {
+    let code = CLOSED_EXIT.load(Ordering::Relaxed);
+    if error.kind() != ErrorKind::BrokenPipe {
+        write_err(format_args!("Error: could not write the output: {error}"));
+        std::process::exit(1);
+    }
+    if code != 0 {
+        write_err(format_args!(
+            "The output was closed before the clean could start: nothing was changed."
+        ));
+    }
+    std::process::exit(i32::from(code));
+}
+
+/// Writes a line to standard error, ignoring failures: a warning is never worth a crash.
+pub fn write_err(args: Arguments<'_>) {
+    let mut err = std::io::stderr().lock();
+    let _ = err.write_fmt(args).and_then(|()| err.write_all(b"\n"));
+}
+
+/// `print!` that ends quietly when the output is closed.
+#[macro_export]
+macro_rules! out {
+    ($($arg:tt)*) => { $crate::output::write_out(format_args!($($arg)*), false) };
+}
+
+/// `println!` that ends quietly when the output is closed.
+#[macro_export]
+macro_rules! outln {
+    () => { $crate::output::write_out(format_args!(""), true) };
+    ($($arg:tt)*) => { $crate::output::write_out(format_args!($($arg)*), true) };
+}
+
+/// `eprintln!` that never panics.
+#[macro_export]
+macro_rules! errln {
+    ($($arg:tt)*) => { $crate::output::write_err(format_args!($($arg)*)) };
+}
+
+/// Characters that move the cursor, start escape sequences, break lines, or reorder or hide
+/// text: a file name with them could disguise itself or fake other entries.
+fn is_deceptive(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
+/// Text from the disk or the system, safe to print: control and other deceptive characters
+/// are shown escaped (`\n`, `\u{1b}`).
+pub fn safe(text: &str) -> Cow<'_, str> {
+    if !text.contains(is_deceptive) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if is_deceptive(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// [`safe`] for messages, which may have several lines.
+pub fn safe_lines(text: &str) -> String {
+    text.lines().map(safe).collect::<Vec<_>>().join("\n")
+}
+
+/// `1 item`, `2 items`, `1,000 items`.
+pub fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", count(n), if n == 1 { one } else { many })
+}
+
+/// Parses a size, also with a decimal comma (`1,5GB`).
+pub fn parse_size(input: &str) -> anyhow::Result<u64> {
+    let text = match input.split_once(',') {
+        Some((whole, rest)) if !rest.contains([',', '.']) && !whole.contains('.') => {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            // `1,500MB` is 1500 MB to some and 1.5 MB to others: never guess.
+            if digits == 3 && !whole.trim().trim_start_matches('0').is_empty() {
+                anyhow::bail!(
+                    "{input:?} could mean {whole}{rest} or {whole}.{rest}: write one of them"
+                );
+            }
+            format!("{whole}.{rest}")
+        }
+        _ => input.to_string(),
+    };
+    Ok(spacerise_core::size::parse_size(&text)?)
+}
 
 /// Width of the usage bars.
 const BAR_WIDTH: usize = 20;
@@ -65,20 +201,14 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
-/// Replaces the home folder prefix with `~` for display.
+/// A path for display: `~` for the home folder, and [`safe`] to print.
 pub fn short_path(path: &str) -> String {
-    match spacerise_core::paths::home_dir() {
-        Some(home) => {
-            let home = home.display().to_string();
-            match path.strip_prefix(&home) {
-                Some(rest) if rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR) => {
-                    format!("~{rest}")
-                }
-                _ => path.to_string(),
-            }
-        }
-        None => path.to_string(),
-    }
+    let home = spacerise_core::paths::home_dir().map(|h| h.display().to_string());
+    let short = home
+        .and_then(|home| path.strip_prefix(&home))
+        .filter(|rest| rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR))
+        .map_or_else(|| path.to_string(), |rest| format!("~{rest}"));
+    safe(&short).into_owned()
 }
 
 /// Shortens text to `max` characters by cutting the middle: `~/Projects/…/node_modules`.
@@ -147,6 +277,34 @@ mod tests {
         assert_eq!(cut.chars().count(), 20);
         assert!(cut.starts_with("/Users"));
         assert!(cut.ends_with("node_modules"));
+    }
+
+    #[test]
+    fn deceptive_characters_are_escaped() {
+        assert_eq!(safe("plain – ünïcode 文件 👩‍💻"), "plain – ünïcode 文件 👩‍💻");
+        assert_eq!(safe("a\x1b[2Kb\r\nc\u{9b}d"), "a\\u{1b}[2Kb\\r\\nc\\u{9b}d");
+        assert_eq!(safe("txt.\u{202e}exe"), "txt.\\u{202e}exe");
+        assert_eq!(short_path("/x\n/y"), "/x\\n/y");
+        assert_eq!(safe_lines("one\ntwo\x07"), "one\ntwo\\u{7}");
+    }
+
+    #[test]
+    fn plurals() {
+        assert_eq!(plural(0, "item", "items"), "0 items");
+        assert_eq!(plural(1, "item", "items"), "1 item");
+        assert_eq!(plural(1_000, "match", "matches"), "1,000 matches");
+    }
+
+    #[test]
+    fn sizes_accept_a_decimal_comma() {
+        assert_eq!(parse_size("1,5GB").unwrap(), 1_500_000_000);
+        assert_eq!(parse_size("0,125 GB").unwrap(), 125_000_000);
+        assert_eq!(parse_size("1.5GB").unwrap(), 1_500_000_000);
+        // Thousands or decimals? Ask instead of guessing.
+        let err = parse_size("1,500MB").unwrap_err().to_string();
+        assert!(err.contains("1500MB") && err.contains("1.500MB"), "{err}");
+        assert!(parse_size("1,000,000").is_err());
+        assert!(parse_size("1,2.5MB").is_err());
     }
 
     #[test]

@@ -12,7 +12,7 @@
   import CleanPreview from "./components/CleanPreview.svelte";
   import Onboarding from "./components/Onboarding.svelte";
   import { engineInfo, userFolders } from "./lib/api";
-  import { cleanFinished, closePreview, preview, restoreScan, reviewItems, reviewPaths, ui } from "./lib/app.svelte";
+  import { cleanFinished, closePreview, notice, preview, restoreScan, reviewItems, reviewPaths, ui } from "./lib/app.svelte";
 
   const items: NavItem[] = [
     { view: "overview", label: "Overview", icon: "disk" },
@@ -31,6 +31,12 @@
     localStorage.setItem("onboarded", "1");
     onboarded = true;
   }
+
+  // An error about something on one page means nothing on the next.
+  $effect(() => {
+    void ui.view;
+    notice.error = "";
+  });
 
   $effect(() => {
     engineInfo()
@@ -70,10 +76,10 @@
   {#if preview.loading}
     <div class="toast card" role="status">{t("Checking items against the safety rules…")}</div>
   {/if}
-  {#if preview.error}
+  {#if notice.error && !preview.plan}
     <div class="toast card error" role="alert">
-      {tb(preview.error)}
-      <button class="btn small ghost" onclick={() => (preview.error = "")}>{t("Dismiss")}</button>
+      {tb(notice.error)}
+      <button class="btn small ghost" onclick={() => (notice.error = "")}>{t("Dismiss")}</button>
     </div>
   {/if}
   {#if !onboarded && ui.os}
@@ -93,7 +99,9 @@
   .toast {
     position: fixed;
     right: 20px;
-    bottom: 20px;
+    /* Above the selection bar some pages keep at the bottom. */
+    bottom: 84px;
+    max-width: calc(100vw - 260px);
     display: flex;
     align-items: center;
     gap: 10px;

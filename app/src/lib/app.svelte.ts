@@ -1,6 +1,8 @@
 // Global UI state shared by views. Svelte 5 runes in a module.
 import * as api from "./api";
-import { t } from "./i18n.svelte";
+import { resetAnalysis } from "./clean.svelte";
+import { resetFinders } from "./finders.svelte";
+import { t, tb } from "./i18n.svelte";
 
 export type View = "overview" | "scan" | "clean" | "large" | "duplicates" | "memory" | "history" | "settings";
 export type Theme = "system" | "light" | "dark";
@@ -18,6 +20,28 @@ export function revealLabel(): string {
   if (ui.os === "macos") return t("Show in Finder");
   if (ui.os === "windows") return t("Show in Explorer");
   return t("Show in folder");
+}
+
+/** Error of the last small action or preview, shown as a toast (or inside an open dialog). */
+export const notice = $state({ error: "" });
+
+/** Shows a file or folder in the system's file manager and reports a failure. */
+export async function showInFileManager(path: string | Promise<string>) {
+  notice.error = "";
+  try {
+    await api.revealPath(await path);
+  } catch (e) {
+    notice.error = t("Could not show this item: {error}", { error: tb(api.errorMessage(e)) });
+  }
+}
+
+export async function openTrash() {
+  notice.error = "";
+  try {
+    await api.openTrash();
+  } catch (e) {
+    notice.error = t("Could not open the Trash: {error}", { error: tb(api.errorMessage(e)) });
+  }
 }
 
 export function setTheme(theme: Theme) {
@@ -72,7 +96,8 @@ export async function startScan(path: string) {
 
 function leaveScan() {
   scanState.status = scanState.summary ? "done" : "idle";
-  if (!scanState.summary) ui.view = "overview";
+  // Starting another search cancels a scan too: do not take the user away from that page.
+  if (!scanState.summary && ui.view === "scan") ui.view = "overview";
 }
 
 export async function cancelScan() {
@@ -97,18 +122,17 @@ export async function restoreScan() {
 export const preview = $state({
   plan: null as api.PlanView | null,
   loading: false,
-  error: "",
   /** Bumped after each real clean so views can refresh. */
   cleans: 0,
 });
 
 async function openPreview(build: () => Promise<api.PlanView>) {
   preview.loading = true;
-  preview.error = "";
+  notice.error = "";
   try {
     preview.plan = await build();
   } catch (e) {
-    preview.error = api.errorMessage(e);
+    notice.error = api.errorMessage(e);
   } finally {
     preview.loading = false;
   }
@@ -119,8 +143,26 @@ export const reviewPaths = (paths: string[]) => openPreview(() => api.previewPat
 
 export function closePreview() {
   preview.plan = null;
+  notice.error = "";
 }
 
 export function cleanFinished(report: api.CleanReport) {
-  if (report.cleaned > 0) preview.cleans += 1;
+  if (report.cleaned === 0 && report.freedBytes === 0) return;
+  preview.cleans += 1;
+  // Whatever page the clean started from, results shown elsewhere no longer match the disk.
+  resetAnalysis();
+  resetFinders();
+  refreshScanSummary();
+}
+
+/** The backend already took the cleaned items out of the scan: read the new totals. */
+async function refreshScanSummary() {
+  if (!scanState.summary) return;
+  const mine = generation;
+  try {
+    const summary = await api.currentScan();
+    if (summary && mine === generation) scanState.summary = summary;
+  } catch {
+    // The old totals stay until the next scan.
+  }
 }

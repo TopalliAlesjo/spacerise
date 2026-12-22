@@ -9,6 +9,10 @@ pub mod trash_bin;
 
 use serde::{Deserialize, Serialize};
 
+use crate::delete::Failure;
+use crate::safety::{Refusal, SafetyGuard};
+use crate::scan::CancelToken;
+
 /// A provider operation that frees space. All of them are permanent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -40,15 +44,35 @@ impl ProviderOp {
         }
     }
 
-    /// Runs the operation.
-    pub fn execute(self) -> crate::Result<()> {
+    /// Whether the operation may run. What the trash holds can be checked; what Docker and
+    /// simulators hold cannot (see DECISIONS.md).
+    pub(crate) fn check(self, guard: &SafetyGuard) -> Result<(), Refusal> {
+        match self {
+            ProviderOp::EmptyTrash => guard.check_trash(),
+            _ => Ok(()),
+        }
+    }
+
+    /// What the trash takes up now, to tell how much an interrupted emptying removed.
+    pub(crate) fn size(self, guard: &SafetyGuard) -> Option<u64> {
+        let locations = &guard.config().trash;
+        (self == ProviderOp::EmptyTrash)
+            .then(|| trash_bin::analyze(locations, &CancelToken::new()).ok()?)
+            .flatten()
+            .map(|state| state.bytes)
+    }
+
+    /// Runs the operation. The guard knows where the trash is.
+    pub(crate) fn execute(self, guard: &SafetyGuard) -> Result<(), Failure> {
         match self {
             ProviderOp::DockerContainers
             | ProviderOp::DockerImages
             | ProviderOp::DockerBuildCache
-            | ProviderOp::DockerVolumes => docker::execute(self),
-            ProviderOp::EmptyTrash => trash_bin::empty(),
-            ProviderOp::DeleteUnavailableSimulators => simulators::delete_unavailable(),
+            | ProviderOp::DockerVolumes => docker::execute(self).map_err(Failure::from),
+            ProviderOp::EmptyTrash => trash_bin::empty(&guard.config().trash),
+            ProviderOp::DeleteUnavailableSimulators => {
+                simulators::delete_unavailable().map_err(Failure::from)
+            }
         }
     }
 }

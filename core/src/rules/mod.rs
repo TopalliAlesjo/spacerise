@@ -442,6 +442,11 @@ impl PathVars {
         self.values.insert(name.to_string(), value.to_path_buf());
     }
 
+    /// Forgets one variable: rules that use it find nothing.
+    pub fn unset(&mut self, name: &str) {
+        self.values.remove(name);
+    }
+
     /// Value of a variable.
     pub fn get(&self, name: &str) -> Option<&Path> {
         self.values.get(name).map(PathBuf::as_path)

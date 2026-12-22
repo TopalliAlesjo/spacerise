@@ -1,10 +1,13 @@
 //! Linux: XDG autostart entries and systemd user services.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{StartupItem, StartupKind, parse_desktop_entry, set_desktop_hidden, xdg_config_home};
+use super::{
+    StartupItem, StartupKind, parse_desktop_entry, parse_main_pids, parse_unit_files,
+    set_desktop_hidden, xdg_config_home,
+};
 use crate::process::{find_program, run};
 use crate::{Error, Result};
 
@@ -99,10 +102,12 @@ pub(super) fn list() -> Vec<StartupItem> {
         items.push(item);
     }
 
-    if let Ok(enabled) = systemctl(&[
+    // Disabled services are listed too: otherwise one that was turned off could never be
+    // turned on again.
+    if let Ok(files) = systemctl(&[
         "list-unit-files",
         "--type=service",
-        "--state=enabled",
+        "--state=enabled,disabled",
         "--no-legend",
         "--plain",
     ]) {
@@ -115,20 +120,27 @@ pub(super) fn list() -> Vec<StartupItem> {
         ])
         .map(|o| first_column(&o))
         .unwrap_or_default();
-        for unit in first_column(&enabled) {
-            if unit.contains('@') {
-                continue; // templates
-            }
+        let mut show = vec!["show", "--property=Id,MainPID"];
+        show.extend(running.iter().map(String::as_str));
+        let pids = if running.is_empty() {
+            HashMap::new()
+        } else {
+            systemctl(&show)
+                .map(|o| parse_main_pids(&o))
+                .unwrap_or_default()
+        };
+        for (unit, enabled) in parse_unit_files(&files) {
             let stem = unit.trim_end_matches(".service").to_string();
             let mut item = StartupItem::new(
                 format!("systemd:{unit}"),
                 stem.clone(),
                 StartupKind::SystemdService,
                 unit.clone(),
-                true,
+                enabled,
             );
             item.exe_name = Some(stem.to_lowercase());
             item.running = running.contains(&unit);
+            item.pids = pids.get(&unit).copied().into_iter().collect();
             items.push(item);
         }
     }

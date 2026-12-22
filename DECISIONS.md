@@ -194,7 +194,7 @@ unusable without making it safer.
 ## D27 — Changes between preview and clean
 
 Each item's kind, length and modification time are recorded when it is analysed and checked
-again just before cleaning. Anything that changed in between is skipped and reported.
+again just before cleaning. Contents are compared too (see D50). Anything that changed in between is skipped and reported.
 Cloud-only placeholders are refused: deleting one deletes the file in the cloud.
 
 ## D28 — Duplicates
@@ -284,6 +284,11 @@ They still appear in scans: protecting is about cleaning, not seeing. Settings l
 `<config dir>/settings.json`, written atomically. A damaged settings file stops cleaning with
 an error instead of being ignored, because ignoring it could expose a folder the user asked
 to keep. Spacerise's own config and data folders are on the built-in protected list.
+Entries are saved exactly as written and never rewritten, because a link in the path can lead
+elsewhere tomorrow. The guard works out what each one means every time and protects all of it: the
+written path, where its links lead now, and, after a `..`, both the folder above the written name
+and the one above the link's target, even if that target is missing. Working out a path may only
+ever add protection. Removing an entry matches the same text first, then other ways to write it.
 
 ## D40 — CI and releases on a private repository
 
@@ -302,8 +307,8 @@ stays a draft until it succeeds.
 Some refusals guard against likely mistakes and can be overridden with "Force": files in a git
 work tree, app data picked by hand, rule items outside the home folder, files that changed after
 the review, and cloud-only files. The others never can: system folders, other users' files, key
-folders (the home folder, Desktop, ...), credentials and keychains, personal libraries, folders the
-user protected, and other disks. Forced items are checked again, with the same split, right before
+folders (the home folder, Desktop, ...), credentials and keychains, personal libraries, DLLs and
+drivers (D48), unreadable folders, folders the user protected, and other disks. Forced items are checked again, with the same split, right before
 they are cleaned, and must not have changed since they were forced: Force accepts what was there
 when the user clicked, not what is there later. "Don't ask again" only skips the confirmation when items go to the Trash;
 permanent deletion always asks (a click, no typing).
@@ -320,6 +325,12 @@ as cleaning rules; desktop and system components are listed but locked. "Stop no
 macOS and Linux; on Windows it asks each process to close and forces only the ones that refuse
 (windowless processes), one at a time, so a window that is asking to save is never forced. Only
 the current user's processes are reached, never system ones or Spacerise itself.
+
+A process belongs to an item only when that is certain: the same program file (full path, links
+resolved) and, for programs that run others (`python`, `node`, `powershell`, `flatpak`, ...) or
+arguments that name something, the same arguments. Store apps match by package folder, and
+systemd reports the pids of its own services. A program that only has the same name is `uncertain`:
+"Stop now" explains it and stops nothing, because ending the wrong process can lose work.
 
 ## D43 — What changed since the last scan
 
@@ -374,5 +385,101 @@ match and a few patterns; the engine and the command line stay in English, which
 JSON output and bug reports in one language. The language follows the system unless chosen in
 Settings, and is stored in the app's local storage. `npm run check:i18n` (run by CI) fails when an
 interface text has no Italian translation, and a core test fails when a bundled rule or startup
-suggestion has none. Numbers and dates use the language's format; CSS widths never do.
+suggestion, or a reason given by the safety guard, has none. Numbers and dates use the language's format; CSS widths never do.
 
+## D48 — DLLs and drivers are verified by the user, never cleaned
+
+Files ending in `dll`, `ocx`, `sys`, `drv` or `cpl` (any letter case, every OS) are often shared or
+hard to replace, and nothing in a file name says whether they still matter. The guard refuses them,
+and refuses whole any folder that holds one at any depth. "Force" cannot override it, and there is
+no exemption for developer folders: a `node_modules` with one DLL is kept. Smart Clean reports such
+items separately ("to verify"), offers nothing inside them through other rules, and leaves them out
+of every total; one that is too recent for its
+rule is still just "recent". macOS and Linux libraries (`dylib`, `so`) follow the usual rules, and a
+link named `x.dll` is only a link. When a selected folder is refused for this reason, other selected
+items inside it are refused with it; a file picked by hand without the folder is the user's choice.
+
+Emptying the trash follows the same rule and is checked again right before it runs. On Windows
+the recycle bin is read through the shell: the original name of each item is checked, and deleted
+folders are searched through their `$R...` folder. If a deleted folder cannot be read, the bin is
+not emptied. The personal libraries, repositories and cloud files a user put in the trash do not
+block it. Docker data and iOS simulators cannot be inspected from outside, so their actions are
+unchanged; they stay permanent, never pre-selected and confirmed separately.
+
+## D49 — Looking inside folders
+
+One walk per folder measures it and looks for what must not go with it, without following links:
+
+- **hard** (never overridable): DLLs and drivers, personal libraries and keychains, a mounted disk
+  (by device number, plus the mount table on Linux for bind mounts and volume links on Windows),
+  and a subfolder that cannot be read;
+- **soft** ("Force" accepts it): cloud-only files and, for folders picked by hand, a nested git
+  repository, even below an ignored folder or `node_modules`.
+
+An unreadable subfolder is hard because it could hold any of the hard cases. On macOS a cloud-only
+*folder* is treated the same way: listing it could download it (D12), so its contents are unknown.
+Hard reasons are reported before soft ones, so "Force" is only offered when it can work.
+
+Smart Clean reuses its measuring walk for these checks. The plan walks each selected item once for
+the preview (and shows those sizes) and once more right before cleaning. That second walk cannot be
+saved: it is what notices a DLL added after the preview.
+
+Permanent deletion does not rely on that walk alone, since deleting a large folder takes time. It
+tests every name in a folder before removing anything from it, lists again a folder that was written
+to meanwhile, and stops at the first DLL, driver, library or keychain. That file and the folders
+above it stay, what went before is gone, and the result says "partly removed", why, and how many
+bytes went. Emptying the trash works the same way for DLLs and drivers. On Unix the walk works
+relative to open folders and never follows a link put in place of an entry; on Windows each folder
+is kept open so that it cannot be renamed or replaced. What remains: a file renamed over an
+already-tested name in the same instant, a folder *above* the item replaced by a link between the
+last check and the start of the deletion, and, on Windows, a DLL put into an already-trashed folder
+while the shell deletes that item. Moving to the trash is one rename, and everything can be restored.
+
+The system can name files in ways the protected list would not match. The macOS paths `/.vol`,
+`/.nofollow` and `/.resolve` are refused, an existing path whose real name cannot be found is too
+(except on Windows, where some drives cannot give one), and names are tested both as typed and as
+they are on disk (`driver.ſyſ` opens `driver.sys`).
+
+## D50 — What "changed since the review" means
+
+For items picked by hand and for Review and Caution items, the number of files, their total length
+and the newest modification time (seconds) must match the preview. Length is used rather than disk
+blocks, because a file system can re-pack a file that did not change. Safe rule items are caches
+that running apps rewrite constantly: only the item's own date (and length, for a file) is compared,
+but every other check still runs. Opening a folder in Finder can add a `.DS_Store`, which counts as a change: reviewing
+again is the safe answer.
+
+## D51 — Which temporary folder to trust
+
+Rules may clean the temporary folder even inside system folders, so a wrong `TMPDIR` or `TEMP` would
+open whatever it names. It counts only if it is not a disk, the home folder, a key, system or
+app-data folder, or a folder above one (the shared `/tmp` is fine). Otherwise its rules find
+nothing. The temporary folder itself is never deleted, only its contents.
+
+## D52 — Project folders inside installed apps
+
+`node_modules` or `build` folders inside a `*.app` bundle or an Electron `resources/app` are part of
+the app: deleting them breaks it. The project search does not enter those folders. A project whose
+own folder happens to have such a name is missed, which is the safer error.
+
+## D53 — What the command line promises to scripts
+
+Exit code 0 means the command did what was asked, 1 that it failed, 2 wrong arguments. For `clean`
+and `remove`, 1 also covers an item that failed, a clean that cleaned nothing, and a request where
+everything was refused or missing; a preview with something to clean, a cancelled confirmation and
+"nothing to clean" from `clean` are 0. Some items refused among others that were cleaned is 0 too:
+the plan and `--json` list them.
+
+If the output is closed before a clean starts, nobody saw the preview, so nothing is cleaned.
+Names from the disk are printed with control and direction-changing characters escaped, because a
+file name could otherwise rewrite the preview; `--json` keeps the real names.
+
+`toVerify` in `--json` lists DLLs and what holds them (D48). For `duplicates`, `wasted` counts every
+extra copy and `removable` only those Spacerise would remove.
+
+## D54 — Counting what was left out
+
+An analysis has no finding for a rule whose matches were all too recent or protected, so the app
+never shows empty groups. The totals of such items are on the analysis itself (each path once, even
+when several rules match it), which lets the command line explain an empty result without searching
+the disk again.

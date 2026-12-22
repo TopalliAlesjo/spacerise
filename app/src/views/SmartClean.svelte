@@ -1,10 +1,12 @@
 <script lang="ts">
   import { ruleText, t, th, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import VerifyList from "../components/VerifyList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatCount, formatDuration, shortPath } from "../lib/format";
-  import { preview, ui } from "../lib/app.svelte";
+  import { ui } from "../lib/app.svelte";
   import { cancelAnalysis, cleanState, runAnalysis, selectedItems } from "../lib/clean.svelte";
 
   let { onReview }: { onReview?: (items: api.CleanItem[]) => void } = $props();
@@ -25,17 +27,6 @@
   });
   const waitingOnOs = $derived(ui.os === "macos" && cleanState.status === "running" && now - lastChange > 4000);
 
-  // After a real clean the analysis no longer matches the disk.
-  let seenCleans = preview.cleans;
-  $effect(() => {
-    if (preview.cleans !== seenCleans) {
-      seenCleans = preview.cleans;
-      cleanState.analysis = null;
-      cleanState.status = "idle";
-      cleanState.selected.clear();
-    }
-  });
-
   const categories = $derived.by(() => {
     const analysis = cleanState.analysis;
     if (!analysis) return [];
@@ -43,12 +34,16 @@
     return order
       .map((category) => {
         const findings = analysis.findings
-          .filter((f) => f.rule.category === category)
+          .filter((f) => f.rule.category === category && (f.items.length > 0 || f.error))
           .sort((a, b) => b.size - a.size);
         return { category, findings, size: findings.reduce((s, f) => s + f.size, 0) };
       })
       .filter((c) => c.findings.length > 0);
   });
+
+  /** DLL files found by any rule: listed in their own group, never selectable. */
+  const toVerify = $derived((cleanState.analysis?.findings ?? []).flatMap((f) => f.toVerify).sort((a, b) => b.size - a.size));
+  let showVerify = $state(false);
 
   const selection = $derived.by(() => {
     void cleanState.selected.size;
@@ -90,7 +85,7 @@
   <header>
     <div>
       <h1>{t("Smart Clean")}</h1>
-      <p class="muted">{t("Caches, build folders and other files that are safe to remove.")}</p>
+      <p class="muted">{t("Only items marked Safe are selected for you.")}</p>
     </div>
     {#if cleanState.status === "running"}
       <button class="btn" onclick={cancelAnalysis}>{t("Cancel")}</button>
@@ -114,7 +109,7 @@
         {/if}
         <p class="muted">
           {#if cleanState.progress && cleanState.progress.folders > 0}
-            {t("{count} folders searched", { count: formatCount(cleanState.progress.folders) })}
+            {tn(cleanState.progress.folders, "{count} folder searched", "{count} folders searched", { count: formatCount(cleanState.progress.folders) })}
           {:else if cleanState.progress}
             {t("Step {done} of {total}", { done: Math.min(cleanState.progress.done + 1, cleanState.progress.total), total: cleanState.progress.total })}
           {/if}
@@ -143,6 +138,9 @@
     <p class="summary">
       {@html th("Found <strong>{size}</strong> in {time}.", { size: formatBytes(cleanState.analysis.total), time: formatDuration(cleanState.analysis.durationMs) })}
     </p>
+    {#if categories.length === 0}
+      <EmptyState icon="check" heading={t("Nothing to clean right now")} body={t("Spacerise found no caches, build folders or leftovers to remove.")} />
+    {/if}
     {#each categories as group (group.category)}
       <section class="card group">
         <h2>
@@ -179,6 +177,9 @@
               {#if finding.skippedRecent > 0}
                 <p class="muted small">{tn(finding.skippedRecent, "{count} recently used item is not offered.", "{count} recently used items are not offered.", { count: finding.skippedRecent })}</p>
               {/if}
+              {#if finding.skippedProtected > 0}
+                <p class="muted small">{tn(finding.skippedProtected, "{count} protected item is not offered.", "{count} protected items are not offered.", { count: finding.skippedProtected })}</p>
+              {/if}
               <ul class="items">
                 {#each finding.items as item (item.id)}
                   <li>
@@ -197,11 +198,24 @@
         {/each}
       </section>
     {/each}
+    {#if toVerify.length > 0}
+      <section class="card verify">
+        <button class="finding-main" onclick={() => (showVerify = !showVerify)} aria-expanded={showVerify} aria-controls="to-verify">
+          <span class="title">
+            <Icon name="lock" size={15} />
+            {t("To verify")}
+            <span class="badge neutral">{formatCount(toVerify.length)}</span>
+          </span>
+          <span class="desc muted">{t("DLL files are never cleaned and are not counted in the totals.")}</span>
+        </button>
+        {#if showVerify}<div id="to-verify" class="verify-list"><VerifyList entries={toVerify} /></div>{/if}
+      </section>
+    {/if}
   {/if}
 
-  {#if cleanState.analysis && cleanState.status === "done"}
+  {#if cleanState.analysis && cleanState.status === "done" && categories.length > 0}
     <div class="bar card">
-      <span>{@html th("<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
+      <span>{@html th(selection.count === 1 ? "<strong>{count}</strong> item selected · <strong>{size}</strong>" : "<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
       {#if onReview}
         <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
           {t("Review & clean…")}
@@ -414,6 +428,21 @@
   .item-size {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  .verify {
+    padding: 8px 16px;
+  }
+
+  .verify .finding-main {
+    width: 100%;
+  }
+
+  .verify-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 0;
   }
 
   .bar {

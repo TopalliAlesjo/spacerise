@@ -1,25 +1,36 @@
-//! The user's trash / recycle bin: how big it is, and emptying it (permanent).
+//! The user's trash / recycle bin: how big it is, whether it holds files to verify by hand,
+//! and emptying it (permanent).
+//!
+//! Every function takes the trash locations (see [`locations`]), so tests never reach the
+//! real trash. With no location there is no trash.
 
-#[cfg(not(windows))]
 use std::path::PathBuf;
 
-use crate::scan::CancelToken;
+use crate::delete::{Cause, Failure};
 #[cfg(not(windows))]
-use crate::scan::measure;
+use crate::delete::{StopAt, remove};
+use crate::inspect::{Contents, inspect};
+use crate::safety::{Origin, Refusal, check_contents};
+use crate::scan::CancelToken;
 use crate::{Error, Result};
 
-/// Size of the trash.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TrashSize {
+/// What is in the trash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrashState {
     /// Bytes on disk.
     pub bytes: u64,
     /// Number of items.
     pub items: u64,
+    /// Why the trash must not be emptied, if so.
+    pub refusal: Option<Refusal>,
 }
 
-/// Folders holding the trash on macOS and Linux.
-#[cfg(not(windows))]
-fn trash_dirs() -> Vec<PathBuf> {
+/// Where the trash is: its folders on macOS and Linux, one name for the whole recycle bin
+/// on Windows, which is only reached through the shell.
+pub fn locations() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return vec![PathBuf::from("Recycle Bin")];
+    }
     let Some(home) = crate::paths::home_dir() else {
         return Vec::new();
     };
@@ -33,92 +44,200 @@ fn trash_dirs() -> Vec<PathBuf> {
     }
 }
 
-/// Measures the trash. `Ok(None)` when there is no trash folder.
-pub fn analyze(cancel: &CancelToken) -> Result<Option<TrashSize>> {
-    #[cfg(windows)]
-    {
-        let _ = cancel;
-        let items = trash::os_limited::list().map_err(|e| Error::Tool {
-            tool: "recycle bin".into(),
-            message: e.to_string(),
-        })?;
-        let mut size = TrashSize {
-            bytes: 0,
-            items: items.len() as u64,
-        };
-        for item in &items {
-            if let Ok(meta) = trash::os_limited::metadata(item) {
-                size.bytes += meta.size.size().unwrap_or(0);
-            }
-        }
-        Ok(Some(size))
-    }
-    #[cfg(not(windows))]
-    {
-        let mut found = false;
-        let mut size = TrashSize::default();
-        for dir in trash_dirs() {
-            match std::fs::read_dir(&dir) {
-                Ok(entries) => {
-                    found = true;
-                    if dir.ends_with("files") || dir.ends_with(".Trash") {
-                        size.items += entries
-                            .filter(|e| e.as_ref().is_ok_and(|e| e.file_name() != ".DS_Store"))
-                            .count() as u64;
-                    }
-                    size.bytes += measure(&dir, cancel)?.size;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::PermissionDenied
-                        || e.raw_os_error() == Some(1) =>
-                {
-                    return Err(Error::Tool {
-                        tool: "trash".into(),
-                        message: "the Trash cannot be read without Full Disk Access".into(),
-                    });
-                }
-                Err(e) => return Err(Error::io(&dir, e)),
-            }
-        }
-        Ok(found.then_some(size))
+/// Adds the contents of one trashed item or trash folder to the total.
+fn merge(all: &mut Contents, one: Contents) {
+    all.verify.count += one.verify.count;
+    all.verify.examples.extend(one.verify.examples);
+    all.verify.examples.truncate(3);
+    all.mount = all.mount.take().or(one.mount);
+    all.unreadable = all.unreadable.take().or(one.unreadable);
+}
+
+/// The reason not to empty a trash with these contents. The user threw away the libraries,
+/// repositories and cloud files in it on purpose, so only DLLs and what cannot be checked
+/// stand in the way.
+fn refusal(contents: Contents) -> Option<Refusal> {
+    let relevant = Contents {
+        verify: contents.verify,
+        mount: contents.mount,
+        unreadable: contents.unreadable,
+        ..Contents::default()
+    };
+    check_contents(&relevant, Origin::Rule).err()
+}
+
+/// Whether the trash may be emptied.
+pub(crate) fn check(locations: &[PathBuf]) -> std::result::Result<(), Refusal> {
+    match analyze(locations, &CancelToken::new()) {
+        Ok(state) => match state.and_then(|s| s.refusal) {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        },
+        Err(_) => Err(Refusal::Unreadable {
+            folder: locations
+                .first()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        }),
     }
 }
 
-/// Empties the trash. This is permanent.
-pub fn empty() -> Result<()> {
-    #[cfg(windows)]
-    {
-        let items = trash::os_limited::list().map_err(|e| Error::Tool {
-            tool: "recycle bin".into(),
-            message: e.to_string(),
-        })?;
-        trash::os_limited::purge_all(items).map_err(|e| Error::Tool {
-            tool: "recycle bin".into(),
-            message: e.to_string(),
-        })
+#[cfg(windows)]
+fn bin_error(e: trash::Error) -> Error {
+    Error::Tool {
+        tool: "recycle bin".into(),
+        message: e.to_string(),
     }
-    #[cfg(not(windows))]
-    {
-        for dir in trash_dirs() {
-            let entries = match std::fs::read_dir(&dir) {
-                Ok(entries) => entries,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(Error::io(&dir, e)),
-            };
-            for entry in entries {
-                let entry = entry.map_err(|e| Error::io(&dir, e))?;
-                let path = entry.path();
-                // `file_type` does not follow symlinks: a link is removed, never its target.
-                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-                let result = if is_dir {
-                    std::fs::remove_dir_all(&path)
-                } else {
-                    std::fs::remove_file(&path)
-                };
-                result.map_err(|e| Error::io(&path, e))?;
+}
+
+/// What a recycled item holds. A deleted file or folder lives on as `$R...` in the hidden
+/// recycle folder (the item's id is that path); when that cannot be reached, only the name
+/// it had is known, which is enough for a file but not for a folder.
+#[cfg(windows)]
+fn recycled_contents(item: &trash::TrashItem, is_folder: Option<bool>) -> Contents {
+    use crate::inspect::{Verify, needs_verification};
+    let original = item.original_path().display().to_string();
+    if needs_verification(&item.name) && is_folder != Some(true) {
+        return Contents {
+            verify: Verify {
+                count: 1,
+                examples: vec![original],
+            },
+            ..Contents::default()
+        };
+    }
+    match inspect(std::path::Path::new(&item.id), &CancelToken::new()) {
+        Ok(mut inspection) => {
+            // Show where the files were, not their name in the recycle folder.
+            let id = item.id.to_string_lossy();
+            for example in &mut inspection.contents.verify.examples {
+                if let Some(rest) = example.strip_prefix(&*id) {
+                    *example = format!("{original}{rest}");
+                }
             }
+            inspection.contents
         }
-        Ok(())
+        Err(_) if is_folder == Some(false) => Contents::default(),
+        Err(_) => Contents {
+            unreadable: Some(item.original_path()),
+            ..Contents::default()
+        },
     }
+}
+
+/// Measures the trash and checks what is in it. `Ok(None)` when there is no trash folder.
+#[cfg(windows)]
+pub fn analyze(locations: &[PathBuf], cancel: &CancelToken) -> Result<Option<TrashState>> {
+    if locations.is_empty() {
+        return Ok(None);
+    }
+    let items = trash::os_limited::list().map_err(bin_error)?;
+    let mut bytes = 0;
+    let mut contents = Contents::default();
+    for item in &items {
+        cancel.check()?;
+        let size = trash::os_limited::metadata(item).ok().map(|m| m.size);
+        bytes += size.and_then(|s| s.size()).unwrap_or(0);
+        merge(
+            &mut contents,
+            recycled_contents(item, size.map(|s| s.entries().is_some())),
+        );
+    }
+    Ok(Some(TrashState {
+        bytes,
+        items: items.len() as u64,
+        refusal: refusal(contents),
+    }))
+}
+
+/// Measures the trash and checks what is in it. `Ok(None)` when there is no trash folder.
+#[cfg(not(windows))]
+pub fn analyze(locations: &[PathBuf], cancel: &CancelToken) -> Result<Option<TrashState>> {
+    let mut found = false;
+    let mut state = TrashState::default();
+    let mut contents = Contents::default();
+    for dir in locations {
+        match std::fs::read_dir(dir) {
+            Ok(entries) => {
+                found = true;
+                if !dir.ends_with("info") {
+                    state.items += entries
+                        .filter(|e| e.as_ref().is_ok_and(|e| e.file_name() != ".DS_Store"))
+                        .count() as u64;
+                }
+                // The trash folder itself may be a link: look at what emptying it would reach.
+                let real = dir.canonicalize().map_err(|e| Error::io(dir, e))?;
+                let inspection = inspect(&real, cancel)?;
+                state.bytes += inspection.measure.size;
+                merge(&mut contents, inspection.contents);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || e.raw_os_error() == Some(1) =>
+            {
+                return Err(Error::Tool {
+                    tool: "trash".into(),
+                    message: "the Trash cannot be read without Full Disk Access".into(),
+                });
+            }
+            Err(e) => return Err(Error::io(dir, e)),
+        }
+    }
+    state.refusal = refusal(contents);
+    Ok(found.then_some(state))
+}
+
+/// Empties the trash. This is permanent. The shell deletes the items, so each one is checked
+/// right before it goes; something trashed after the list was read stays.
+#[cfg(windows)]
+pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
+    if locations.is_empty() {
+        return Ok(());
+    }
+    let items = trash::os_limited::list().map_err(bin_error)?;
+    for (removed, item) in (0..).zip(items) {
+        let size = trash::os_limited::metadata(&item).ok().map(|m| m.size);
+        let contents = recycled_contents(&item, size.map(|s| s.entries().is_some()));
+        if let Some(refusal) = refusal(contents) {
+            return Err(Failure {
+                cause: Cause::Refused(refusal),
+                removed,
+            });
+        }
+        trash::os_limited::purge_all([item]).map_err(|e| Failure {
+            cause: Cause::Failed(bin_error(e).to_string()),
+            removed,
+        })?;
+    }
+    Ok(())
+}
+
+/// Empties the trash. This is permanent, and stops at a DLL trashed meanwhile.
+#[cfg(not(windows))]
+pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
+    let mut removed = 0;
+    for dir in locations {
+        let failed = |e, removed| Failure {
+            cause: Cause::Failed(Error::io(dir, e).to_string()),
+            removed,
+        };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(failed(e, removed)),
+        };
+        // Read the list first: removing entries while reading can skip some.
+        let entries: Vec<_> = entries
+            .collect::<std::io::Result<_>>()
+            .map_err(|e| failed(e, removed))?;
+        for entry in entries {
+            remove(&entry.path(), StopAt::VerifyOnly).map_err(|f| Failure {
+                removed: f.removed + removed,
+                ..f
+            })?;
+            removed += 1;
+        }
+    }
+    Ok(())
 }

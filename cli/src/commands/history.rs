@@ -19,19 +19,23 @@ pub fn run(args: &HistoryArgs, json: bool) -> Result<()> {
     let records = journal.read_all()?;
     if json {
         let shown: Vec<_> = records.into_iter().take(args.limit).collect();
-        println!("{}", serde_json::to_string_pretty(&shown)?);
+        outln!("{}", serde_json::to_string_pretty(&shown)?);
         return Ok(());
     }
     if records.is_empty() {
-        println!(
+        outln!(
             "No cleans yet. The log is kept at {}",
             journal.path().display()
         );
         return Ok(());
     }
-    println!(
+    outln!(
         "{:<22} {:<10} {:>9} {:>8} {:>7}  SOURCE",
-        "WHEN", "MODE", "FREED", "ITEMS", "FAILED"
+        "WHEN",
+        "MODE",
+        "SIZE",
+        "ITEMS",
+        "FAILED"
     );
     for record in records.iter().take(args.limit) {
         let report = &record.report;
@@ -40,7 +44,7 @@ pub fn run(args: &HistoryArgs, json: bool) -> Result<()> {
             Mode::Permanent => "permanent",
             Mode::DryRun => "dry run",
         };
-        println!(
+        outln!(
             "{:<22} {:<10} {:>9} {:>8} {:>7}  {}",
             date_time(report.started_at),
             mode,
@@ -50,7 +54,7 @@ pub fn run(args: &HistoryArgs, json: bool) -> Result<()> {
             record.source
         );
     }
-    println!();
-    println!("Log file: {}", journal.path().display());
+    outln!();
+    outln!("Log file: {}", journal.path().display());
     Ok(())
 }

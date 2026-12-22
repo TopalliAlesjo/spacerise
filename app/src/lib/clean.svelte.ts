@@ -51,6 +51,16 @@ export async function cancelAnalysis() {
   await api.cancelOperation();
 }
 
+/** Forgets the analysis: after a clean it no longer matches the disk. */
+export function resetAnalysis() {
+  generation++;
+  cleanState.status = "idle";
+  cleanState.progress = null;
+  cleanState.analysis = null;
+  cleanState.error = "";
+  cleanState.selected.clear();
+}
+
 export function allItems(): api.CleanItem[] {
   return cleanState.analysis?.findings.flatMap((f) => f.items) ?? [];
 }

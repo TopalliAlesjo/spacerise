@@ -1,50 +1,34 @@
 <script lang="ts">
-  import { t, th, tb } from "../lib/i18n.svelte";
+  import { t, th, tn, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { SvelteSet } from "svelte/reactivity";
+  import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
-  import * as api from "../lib/api";
+  import VerifyBadge from "../components/VerifyBadge.svelte";
+  import type * as api from "../lib/api";
   import { formatBytes, formatCount, formatDate, formatDuration, shortPath } from "../lib/format";
-  import { preview, revealLabel, reviewPaths, ui } from "../lib/app.svelte";
+  import { revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
+  import { duplicateFinder, duplicateOptions as options, findDuplicates } from "../lib/finders.svelte";
+  import { needsVerify } from "../lib/verify";
 
-  let root = $state("");
-  let minSize = $state(1e6);
-  let report = $state<api.DuplicateReport | null>(null);
-  let running = $state(false);
-  let progress = $state<api.DuplicateProgress | null>(null);
-  let error = $state("");
-  const selected = new SvelteSet<string>();
+  const selected = duplicateFinder.selected;
+  const { result: report, running, progress, error } = $derived(duplicateFinder.state);
 
   $effect(() => {
-    if (!root && ui.home) root = ui.home;
+    if (!options.root && ui.home) options.root = ui.home;
   });
 
   async function choose() {
     const picked = await open({ directory: true, multiple: false, title: t("Folder to search for duplicates") });
-    if (typeof picked === "string") root = picked;
+    if (typeof picked === "string") options.root = picked;
   }
 
-  async function find() {
-    running = true;
-    error = "";
-    report = null;
-    progress = null;
-    selected.clear();
-    try {
-      report = await api.duplicates(root, minSize, (p) => (progress = p));
-    } catch (e) {
-      const message = api.errorMessage(e);
-      if (message !== "cancelled") error = message;
-    } finally {
-      running = false;
-    }
-  }
-
-  /** Selects every copy except the oldest of each group. */
+  /** Selects every copy except the oldest of each group (DLL files are never selected). */
   function keepOldest() {
     selected.clear();
     for (const group of report?.groups ?? []) {
-      group.files.slice(1).forEach((f) => selected.add(f.path));
+      group.files.slice(1).forEach((f) => {
+        if (!needsVerify(f.path)) selected.add(f.path);
+      });
     }
   }
 
@@ -53,14 +37,13 @@
     else selected.add(path);
   }
 
-  let seen = preview.cleans;
-  $effect(() => {
-    if (preview.cleans !== seen) {
-      seen = preview.cleans;
-      report = null;
-      selected.clear();
-    }
-  });
+  /** What removing copies could free: one copy always stays, and so does every DLL file. */
+  function removable(group: api.DuplicateGroup): number {
+    const candidates = group.files.filter((f) => !needsVerify(f.path)).length;
+    return Math.min(candidates, group.files.length - 1) * group.size;
+  }
+
+  const totalRemovable = $derived(report?.groups.reduce((s, g) => s + removable(g), 0) ?? 0);
 
   // Never let every copy of a group be selected: one must always remain.
   const allCopiesSelected = $derived(
@@ -71,25 +54,25 @@
   );
 
   function progressText(p: api.DuplicateProgress): string {
-    if (p.phase === "scan") return t("Scanning… {count} files", { count: formatCount(p.done) });
+    if (p.phase === "scan") return tn(p.done, "Scanning… {count} file", "Scanning… {count} files", { count: formatCount(p.done) });
     if (p.phase === "partial")
       return t("Comparing… {done} of {total} files", { done: formatCount(p.done), total: formatCount(p.total) });
-    return t("Hashing… {done} of {total}", { done: formatBytes(p.done), total: formatBytes(p.total) });
+    return t("Comparing content… {done} of {total}", { done: formatBytes(p.done), total: formatBytes(p.total) });
   }
 </script>
 
 <section class="page">
   <header>
     <h1>{t("Duplicates")}</h1>
-    <p class="muted">{t("Files with exactly the same content, confirmed with a BLAKE3 hash. Cloud-only files are never downloaded.")}</p>
+    <p class="muted">{t("Files with exactly the same content, even if their names differ. Cloud-only files are never downloaded.")}</p>
   </header>
 
   <div class="controls">
-    <span class="mono root" title={root}>{shortPath(root, ui.home) || "—"}</span>
+    <span class="mono root" title={options.root}>{shortPath(options.root, ui.home) || "—"}</span>
     <button class="btn small" onclick={choose} disabled={running}><Icon name="folder" size={14} /> {t("Change…")}</button>
     <label>
       {t("Larger than")}
-      <select bind:value={minSize} disabled={running}>
+      <select bind:value={options.minSize} disabled={running}>
         <option value={100e3}>100 kB</option>
         <option value={1e6}>1 MB</option>
         <option value={10e6}>10 MB</option>
@@ -97,9 +80,9 @@
       </select>
     </label>
     {#if running}
-      <button class="btn" onclick={() => api.cancelOperation()}>{t("Cancel")}</button>
+      <button class="btn" onclick={duplicateFinder.cancel}>{t("Cancel")}</button>
     {:else}
-      <button class="btn primary" onclick={find} disabled={!root}>{t("Find duplicates")}</button>
+      <button class="btn primary" onclick={findDuplicates} disabled={!options.root}>{t("Find duplicates")}</button>
     {/if}
   </div>
 
@@ -108,7 +91,9 @@
 
   {#if report}
     <p class="muted small">
-      {t("{groups} groups · {wasted} could be freed · {files} files checked in {time}", { groups: formatCount(report.groups.length), wasted: formatBytes(report.wasted), files: formatCount(report.filesConsidered), time: formatDuration(report.durationMs) })}
+      {tn(report.groups.length, "{count} group", "{count} groups", { count: formatCount(report.groups.length) })} ·
+      {t("{size} could be freed", { size: formatBytes(totalRemovable) })} ·
+      {tn(report.filesConsidered, "{count} file checked in {time}", "{count} files checked in {time}", { count: formatCount(report.filesConsidered), time: formatDuration(report.durationMs) })}
     </p>
     {#if report.groups.length > 0}
       <div class="row-actions">
@@ -120,16 +105,23 @@
           <section class="card group">
             <h2>
               <span>{group.files.length} × {formatBytes(group.size)}</span>
-              <span class="muted small">{t("{size} wasted", { size: formatBytes(group.wasted) })}</span>
+              {#if removable(group) > 0}<span class="muted small">{t("{size} could be freed", { size: formatBytes(removable(group)) })}</span>{/if}
             </h2>
             <ul>
               {#each group.files as file, i (file.path)}
                 <li>
-                  <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
-                  <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
+                  {#if needsVerify(file.path)}
+                    <span class="no-check"></span>
+                  {:else}
+                    <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
+                  {/if}
+                  <span class="file">
+                    <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
+                    {#if needsVerify(file.path)}<VerifyBadge />{/if}
+                  </span>
                   {#if i === 0}<span class="badge safe">{t("oldest")}</span>{/if}
                   <span class="muted small">{formatDate(file.mtime)}</span>
-                  <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => api.revealPath(file.path)}>
+                  <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => showInFileManager(file.path)}>
                     <Icon name="reveal" size={14} />
                   </button>
                 </li>
@@ -140,14 +132,18 @@
       </div>
       <div class="bar card">
         <span>
-          {@html th("<strong>{count}</strong> selected · <strong>{size}</strong>", { count: selected.size, size: formatBytes(selectedSize) })}
+          {@html th(selected.size === 1 ? "<strong>{count}</strong> file selected · <strong>{size}</strong>" : "<strong>{count}</strong> files selected · <strong>{size}</strong>", { count: formatCount(selected.size), size: formatBytes(selectedSize) })}
           {#if allCopiesSelected}<span class="warn"> · {t("keep at least one copy of each file")}</span>{/if}
         </span>
         <button class="btn primary" disabled={selected.size === 0 || allCopiesSelected} onclick={() => reviewPaths([...selected])}>
           {t("Review & remove…")}
         </button>
       </div>
+    {:else}
+      <EmptyState icon="check" heading={t("No duplicates found")} body={t("Try a smaller size or another folder.")} />
     {/if}
+  {:else if !running && !error}
+    <EmptyState icon="copy" heading={t("Find files you have more than once")} body={t("Choose a folder, then press Find duplicates. You decide which copies to remove, and one copy always stays.")} />
   {/if}
 </section>
 
@@ -233,12 +229,38 @@
     background: var(--surface-2);
   }
 
-  .path {
+  .no-check {
+    width: 15px;
+    flex-shrink: 0;
+  }
+
+  .file {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .path {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  @media (max-width: 900px) {
+    /* Little room: show the whole path on more lines instead of cutting off the name. */
+    .file {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+
+    .group .path {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   .warn {

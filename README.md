@@ -82,19 +82,27 @@ easy path.
    without changing anything.
 3. **A protected list that cannot be bypassed.** Every path goes through a safety guard,
    and the cleaner only accepts paths the guard approved (enforced by Rust's type system).
-   The guard runs again right before each deletion. It never touches:
+   The guard looks inside every folder, at any depth, and runs again right before each
+   deletion. It never touches:
+   - **DLLs and drivers** (`.dll`, `.ocx`, `.sys`, `.drv`, `.cpl`), on any system. Other programs
+     may need them, so they are yours to verify: a folder that holds even one is kept whole and
+     listed as "to verify", and a trash that holds one is not emptied
    - system folders: `/System`, `/usr`, `/etc`, `C:\Windows`, `Program Files`, …
    - other users' files
    - passwords and keys: keychains, `~/.ssh`, `~/.gnupg`, cloud CLI tokens, …
    - your photo and music libraries, Mail, Messages, iCloud Drive
+   - other disks, and folders with a disk mounted or an unreadable folder inside
    - app data, except the cache folders that a cleaning rule names
    - anything in a git repository that is not ignored by `.gitignore`, and `.git` itself
-   - anything that changed since you reviewed it
+   - anything that changed since you reviewed it: for what you pick by hand and for **Review**
+     and **Caution** items, the number of files, their total size and the newest date must be the
+     same as in the preview. Caches marked **Safe** change all the time while apps run, so for
+     those only the item's own date is compared (and its size, for a single file)
    - any folder you protect yourself in Settings (`spacerise protect add <folder>`)
 
    If you really mean it, **Force** (one click and a confirmation, or `--force`) cleans items
-   skipped for being in a git repository, being app data, having changed or being cloud-only.
-   The other protections can never be overridden.
+   skipped for being in (or containing) a git repository, being app data, having changed or
+   being cloud-only. The other protections, DLLs included, can never be overridden.
 4. **Careful scanning.** Symbolic links are never followed. Hard links are counted once.
    Other disks mounted inside a folder are not entered. Cloud files (iCloud, OneDrive,
    Dropbox) that are not on your disk are **never downloaded**: they are marked "cloud only".
@@ -137,7 +145,11 @@ spacerise history
 ```
 
 Every command accepts `--json` for scripts. `clean` and `remove` need `--yes` when they
-are not run in a terminal, and `--permanent` to skip the trash.
+are not run in a terminal, and `--permanent` to skip the trash. DLLs and drivers are listed as
+"to verify" and never removed, whatever the options.
+
+Exit codes: `0` when the command did what was asked (previews included), `1` when it failed, when
+an item could not be cleaned or when nothing asked for could be, `2` for wrong arguments.
 
 ## What Smart Clean knows
 

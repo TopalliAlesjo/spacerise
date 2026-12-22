@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use spacerise_core::Error;
-use spacerise_core::analyze::{Analysis, AnalyzeOptions, AnalyzeProgress, Item, analyze};
+use spacerise_core::analyze::{Analysis, AnalyzeOptions, AnalyzeProgress, Item, ToVerify, analyze};
 use spacerise_core::rules::{Rule, RuleSet, select_rules};
 use tauri::State;
 use tauri::ipc::Channel;
@@ -26,6 +26,8 @@ pub struct FindingView {
     size: u64,
     error: Option<String>,
     skipped_recent: usize,
+    skipped_protected: usize,
+    to_verify: Vec<ToVerify>,
     items: Vec<ItemView>,
 }
 
@@ -49,6 +51,8 @@ fn view(analysis: &Analysis, warnings: Vec<String>) -> AnalysisView {
             size: f.size,
             error: f.error.clone(),
             skipped_recent: f.skipped_recent,
+            skipped_protected: f.skipped_protected,
+            to_verify: f.to_verify.clone(),
             items: f
                 .items
                 .iter()
@@ -280,7 +284,7 @@ pub async fn execute_clean(
     .await
     .map_err(err)?
     .map_err(err)?;
-    if report.cleaned > 0 {
+    if report.cleaned > 0 || report.freed_bytes > 0 {
         // The analysis no longer matches the disk.
         *lock(&state.analysis) = None;
         // Take what was cleaned out of the space map, so it matches without a new scan.

@@ -2,10 +2,12 @@
   import { t, th, tn, tb } from "../lib/i18n.svelte";
   // Mandatory preview before any clean: exact items, sizes, what is skipped and why,
   // and an explicit choice between the trash (default) and permanent deletion.
+  import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
+  import VerifyList from "./VerifyList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
-  import { ui } from "../lib/app.svelte";
+  import { notice, openTrash, ui } from "../lib/app.svelte";
 
   let {
     plan,
@@ -18,6 +20,8 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let heading = $state<HTMLHeadingElement>();
+  let cancelForce = $state<HTMLButtonElement>();
   let confirmDialog = $state<HTMLDialogElement>();
   /** The plan after "Force" (replaces the one passed in). */
   let forcedPlan = $state<api.PlanView | null>(null);
@@ -32,7 +36,9 @@
   let report = $state<api.CleanReport | null>(null);
   let error = $state("");
   let files = $state<Record<number, { files: string[]; truncated: boolean } | "loading">>({});
-  let showRefused = $state(false);
+  /** Open from the start when nothing can be cleaned: the reasons are what matters then. */
+  let showRefused = $state(untrack(() => plan.entries.length === 0));
+  let showVerify = $state(untrack(() => plan.entries.length === 0));
 
   const needsConfirm = $derived(mode === "permanent" || view.permanentBytes > 0);
   /** The word to type for permanent deletion, in the interface language ("DELETE" always works). */
@@ -49,12 +55,37 @@
       .catch(() => {});
   });
 
+  // Start (and restart, when the report replaces the review) from the top: no button is one
+  // stray Enter away, and screen readers begin with the title.
   $effect(() => {
-    if (askConfirm) confirmDialog?.showModal();
+    void report;
+    heading?.focus();
   });
 
-  const overridable = $derived(view.refused.filter((r) => r.overridable));
-  const hardRefused = $derived(view.refused.filter((r) => !r.overridable));
+  $effect(() => {
+    if (!askConfirm) return;
+    confirmDialog?.showModal();
+    cancelForce?.focus();
+  });
+
+  const skipped = $derived(view.refused.filter((r) => !r.verify));
+  const overridable = $derived(skipped.filter((r) => r.overridable));
+  const hardRefused = $derived(skipped.filter((r) => !r.overridable));
+  /** Nothing to clean, and nothing Force could add: only the reasons and a way out are shown. */
+  const onlyReasons = $derived(view.entries.length === 0 && overridable.length === 0);
+  /** Refused because they are, or contain, DLL files: listed apart, never forceable. */
+  const toVerify = $derived(view.refused.flatMap((r) => (r.verify ? [{ path: r.path ?? r.label, ...r.verify }] : [])));
+  const verifyCount = $derived(toVerify.reduce((sum, r) => sum + r.count, 0));
+
+  /** What the clean did, by outcome: only deleted items have freed space already. */
+  function outcomeTotal(status: "trashed" | "deleted") {
+    const done = (report?.results ?? []).filter((r) => r.outcome.status === status);
+    return { count: done.length, size: done.reduce((sum, r) => sum + r.size, 0) };
+  }
+  const trashed = $derived(outcomeTotal("trashed"));
+  const deleted = $derived(outcomeTotal("deleted"));
+  /** Freed for good, including what a deletion removed before it had to stop. */
+  const freed = $derived(deleted.size + (report?.results ?? []).reduce((sum, r) => sum + r.partlyFreed, 0));
   /** The question is only skipped when forced items go to the trash (recoverable). */
   const canSkipQuestion = $derived(mode === "trash" && view.permanentBytes === 0);
 
@@ -71,10 +102,12 @@
       api.setForceWithoutAsking(true).catch(() => {});
     }
     error = "";
+    running = true;
     try {
       forcedPlan = await api.forcePlan(view.planId);
     } catch (e) {
-      error = tb(api.errorMessage(e));
+      error = api.errorMessage(e);
+      running = false;
       return;
     }
     // The confirmation above stands in for typing DELETE when deleting permanently.
@@ -109,9 +142,19 @@
     }
   }
 
-  function close() {
-    dialog?.close();
-    onClose();
+  /** Escape must not hide a clean that is still going on. */
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (running && e.key === "Escape") e.preventDefault();
+  }
+
+  function onCancel(e: Event) {
+    if (running) e.preventDefault();
+  }
+
+  /** The browser lets a repeated Escape skip `cancel`: open the dialog again in that case. */
+  function onClosed() {
+    if (running) dialog?.showModal();
+    else onClose();
   }
 
   function label(entry: { label: string; action: api.Action } | api.EntryResult): string {
@@ -119,46 +162,82 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="preview-title">
+<svelte:window onkeydown={onWindowKeydown} />
+
+<dialog bind:this={dialog} oncancel={onCancel} onclose={onClosed} aria-labelledby="preview-title">
   <div class="sheet">
+    <h2 id="preview-title" tabindex="-1" bind:this={heading}>
+      {!report ? t("Review before cleaning") : report.mode === "dryRun" ? t("Dry run finished") : t("Done")}
+    </h2>
     {#if report}
-      <h2 id="preview-title">{t(report.mode === "dryRun" ? "Dry run finished" : "Done")}</h2>
       {#if report.mode === "dryRun"}
-        <p>{@html th("Nothing was changed. Cleaning would free <strong>{size}</strong>.", { size: formatBytes(view.totalBytes) })}</p>
+        <p>
+          {t("Nothing was changed.")}
+          {#if mode === "permanent"}
+            {@html th("Cleaning would delete <strong>{size}</strong> permanently and free that space.", { size: formatBytes(view.totalBytes) })}
+          {:else}
+            {#if view.trashBytes > 0 || view.permanentBytes === 0}
+              {@html th("Cleaning would move <strong>{size}</strong> to the Trash.", { size: formatBytes(view.trashBytes) })}
+            {/if}
+            {#if view.permanentBytes > 0}
+              {@html th(confirmed ? "<strong>{size}</strong> would be deleted permanently." : "<strong>{size}</strong> of permanent actions would be skipped.", { size: formatBytes(view.permanentBytes) })}
+            {/if}
+          {/if}
+        </p>
       {:else}
-        <p class="big">{t("{size} freed", { size: formatBytes(report.freedBytes) })}</p>
+        <p class="big">
+          {#if report.cleaned === 0 && freed === 0}
+            {t("Nothing was cleaned")}
+          {:else if trashed.count > 0}
+            {t("{size} moved to the Trash", { size: formatBytes(trashed.size) })}
+          {:else}
+            {t("{size} freed", { size: formatBytes(freed) })}
+          {/if}
+        </p>
+        {#if trashed.count > 0}
+          <p>{t("The space is freed when you empty the Trash. Until then you can restore the items.")}</p>
+          {#if freed > 0}
+            <p>{t("Another {size} was deleted permanently, so that space is already free.", { size: formatBytes(freed) })}</p>
+          {/if}
+        {/if}
         <p class="muted">
-          {t("{cleaned} cleaned · {skipped} skipped · {failed} failed", { cleaned: report.cleaned, skipped: report.skipped, failed: report.failed })}
-          {#if report.mode === "trash" && report.cleaned > 0}· {t("items are in the trash and can be restored")}{/if}
+          {tn(report.cleaned, "{count} item cleaned", "{count} items cleaned", { count: formatCount(report.cleaned) })}
+          {#if report.skipped > 0}· {tn(report.skipped, "{count} skipped", "{count} items skipped", { count: formatCount(report.skipped) })}{/if}
+          {#if report.failed > 0}· {tn(report.failed, "{count} failed", "{count} items failed", { count: formatCount(report.failed) })}{/if}
         </p>
       {/if}
       {@const problems = report.results.filter((r) => r.outcome.status === "failed" || (r.outcome.status === "skipped" && report?.mode !== "dryRun"))}
       {#if problems.length > 0}
         <ul class="list">
-          {#each problems as r (r.label)}
+          {#each problems as r, i (i)}
             <li>
               <div class="row">
                 <span class="mono path">{label(r)}</span>
-                <span class="badge {r.outcome.status === 'failed' ? 'caution' : 'review'}">{t(OUTCOME_LABEL[r.outcome.status])}</span>
+                <span class="badge {r.outcome.status === 'failed' ? 'caution' : 'review'}">{r.partlyFreed > 0 ? t("Partly removed") : t(OUTCOME_LABEL[r.outcome.status])}</span>
               </div>
               <span class="muted small">{tb(r.outcome.status === "failed" ? r.outcome.error : r.outcome.status === "skipped" ? r.outcome.reason : "")}</span>
             </li>
           {/each}
         </ul>
       {/if}
+      {#if notice.error}<p class="error" role="alert">{tb(notice.error)}</p>{/if}
       <div class="actions">
         {#if report.mode === "dryRun"}
           <button class="btn" onclick={() => (report = null)}>{t("Back to review")}</button>
         {/if}
-        <button class="btn primary" onclick={close}>{t("Close")}</button>
+        {#if report.mode !== "dryRun" && trashed.count > 0}
+          <button class="btn" onclick={openTrash}><Icon name="trash" size={16} /> {t("Open Trash")}</button>
+        {/if}
+        <button class="btn primary" onclick={() => dialog?.close()}>{t("Close")}</button>
       </div>
     {:else}
-      <h2 id="preview-title">{t("Review before cleaning")}</h2>
-      <p class="muted">
-        {@html th("{count} items · <strong>{size}</strong>. Check the list: only these exact paths will be touched.", { count: formatCount(view.entries.length), size: formatBytes(view.totalBytes) })}
-      </p>
+      {#if view.entries.length > 0}
+        <p class="muted">
+          {@html th(view.entries.length === 1 ? "{count} item · <strong>{size}</strong>. Check the list: only this exact path will be touched." : "{count} items · <strong>{size}</strong>. Check the list: only these exact paths will be touched.", { count: formatCount(view.entries.length), size: formatBytes(view.totalBytes) })}
+        </p>
+      {/if}
 
-      <ul class="list entries">
+      <ul class="list">
         {#each view.entries as entry (entry.index)}
           <li>
             <div class="row">
@@ -187,53 +266,62 @@
         {/each}
       </ul>
 
-      {#if view.refused.length > 0}
-        <button class="btn small ghost refused-toggle" onclick={() => (showRefused = !showRefused)} aria-expanded={showRefused}>
+      {#if skipped.length > 0}
+        <button class="btn small ghost toggle" onclick={() => (showRefused = !showRefused)} aria-expanded={showRefused}>
           <Icon name="shield" size={14} />
-          {tn(view.refused.length, "{count} item will be skipped for safety", "{count} items will be skipped for safety", { count: view.refused.length })}
+          {tn(skipped.length, "{count} item will be skipped for safety", "{count} items will be skipped for safety", { count: formatCount(skipped.length) })}
         </button>
         {#if showRefused}
           <ul class="list">
-            {#each view.refused as r (r.label)}
+            {#each skipped as r, i (i)}
               <li>
                 <div class="row">
                   {#if !r.overridable}<span class="lock" title={t("Always protected")}><Icon name="lock" size={13} /></span>{/if}
-                  <span class="mono path">{shortPath(r.label, ui.home)}</span>
+                  <span class="mono path" title={r.label}>{shortPath(r.label, ui.home)}</span>
                 </div>
                 <span class="muted small">{tb(r.message)}</span>
               </li>
             {/each}
           </ul>
           {#if hardRefused.length > 0}
-            <p class="muted small">
-              <Icon name="lock" size={12} /> {t("System folders, other users' files, key folders, passwords and keys, and folders you protected in Settings are never cleaned, even with Force.")}
+            <p class="muted small protected">
+              <Icon name="lock" size={12} />
+              {t("System folders, other users' files, key folders, passwords and keys, DLL files, and folders you protected in Settings are never cleaned, even with Force.")}
             </p>
           {/if}
-        {/if}
-        {#if overridable.length > 0}
-          <div class="force">
-            <span>
-              {@html th(overridable.length === 1 ? "<strong>{count} skipped item</strong> can be cleaned anyway" : "<strong>{count} skipped items</strong> can be cleaned anyway", { count: overridable.length })}
-              <span class="muted">{t("(git work, app data, changed or cloud-only files)")}</span>
-            </span>
-            <button class="btn danger small" onclick={requestForce} disabled={running}>
-              <Icon name="alert" size={14} /> {t("Force clean")}
-            </button>
-          </div>
+          {#if overridable.length > 0}
+            <div class="force">
+              <span>
+                {@html th(overridable.length === 1 ? "<strong>{count} skipped item</strong> can be cleaned anyway" : "<strong>{count} skipped items</strong> can be cleaned anyway", { count: overridable.length })}
+                <span class="muted">{t("(git work, app data, changed or cloud-only files)")}</span>
+              </span>
+              <button class="btn small" onclick={requestForce} disabled={running}>{t("Force clean")}</button>
+            </div>
+          {/if}
         {/if}
       {/if}
 
-      <fieldset>
-        <legend class="sr-only">{t("How to clean")}</legend>
-        <label class="choice">
-          <input type="radio" name="mode" value="trash" bind:group={mode} />
-          <span><strong>{t("Move to Trash")}</strong> <span class="muted">— {t("recommended, you can restore items")}</span></span>
-        </label>
-        <label class="choice">
-          <input type="radio" name="mode" value="permanent" bind:group={mode} />
-          <span><strong>{t("Delete permanently")}</strong> <span class="muted">— {t("frees space now, cannot be undone")}</span></span>
-        </label>
-      </fieldset>
+      {#if toVerify.length > 0}
+        <button class="btn small ghost toggle" onclick={() => (showVerify = !showVerify)} aria-expanded={showVerify}>
+          <Icon name="lock" size={14} />
+          {tn(verifyCount, "{count} DLL file to verify: not cleaned", "{count} DLL files to verify: not cleaned", { count: formatCount(verifyCount) })}
+        </button>
+        {#if showVerify}<div class="verify"><VerifyList entries={toVerify} /></div>{/if}
+      {/if}
+
+      {#if !onlyReasons}
+        <fieldset disabled={running}>
+          <legend class="sr-only">{t("How to clean")}</legend>
+          <label class="choice">
+            <input type="radio" name="mode" value="trash" bind:group={mode} />
+            <span><strong>{t("Move to Trash")}</strong> <span class="muted">— {t("recommended, you can restore items")}</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="mode" value="permanent" bind:group={mode} />
+            <span><strong>{t("Delete permanently")}</strong> <span class="muted">— {t("frees space now, cannot be undone")}</span></span>
+          </label>
+        </fieldset>
+      {/if}
 
       {#if view.permanentBytes > 0}
         <p class="warn"><Icon name="alert" size={14} /> {t("{size} are permanent actions (Docker, emptying the trash) and never go to the trash.", { size: formatBytes(view.permanentBytes) })}{mode === "trash" ? " " + t("They are skipped unless you type {word} below.", { word: confirmWord }) : ""}</p>
@@ -245,28 +333,32 @@
         </label>
       {/if}
 
-      {#if running}
-        <div class="progress">
-          <div class="track"><div class="fill" style:width="{progress ? (progress.done / Math.max(1, progress.total)) * 100 : 0}%"></div></div>
-          <span class="muted small mono">{progress?.current ? shortPath(progress.current, ui.home) : t("Starting…")}</span>
-        </div>
-      {/if}
-      {#if error}<p class="error">{tb(error)}</p>{/if}
-
-      <div class="actions">
+      <div class="footer">
         {#if running}
-          <button class="btn" onclick={() => api.cancelOperation()}>{t("Stop")}</button>
+          <div class="progress">
+            <div class="track"><div class="fill" style:width="{progress ? (progress.done / Math.max(1, progress.total)) * 100 : 0}%"></div></div>
+            <span class="muted small mono">{progress?.current ? shortPath(progress.current, ui.home) : t("Starting…")}</span>
+          </div>
         {/if}
-        <button class="btn" onclick={close} disabled={running}>{t("Cancel")}</button>
-        <button class="btn" onclick={() => run("dryRun")} disabled={running || view.entries.length === 0}>{t("Dry run")}</button>
-        <button
-          class="btn {mode === 'permanent' ? 'danger' : 'primary'}"
-          onclick={() => run(mode)}
-          disabled={running || !canRun}
-        >
-          <Icon name="trash" size={16} />
-          {mode === "permanent" ? t("Delete permanently") : t("Move to Trash")}
-        </button>
+        {#if error || notice.error}<p class="error" role="alert">{tb(error || notice.error)}</p>{/if}
+
+        <div class="actions">
+          {#if running}
+            <button class="btn" onclick={() => api.cancelOperation()}>{t("Stop")}</button>
+          {/if}
+          <button class="btn" onclick={() => dialog?.close()} disabled={running}>{onlyReasons ? t("Close") : t("Cancel")}</button>
+          {#if !onlyReasons}
+            <button class="btn" onclick={() => run("dryRun")} disabled={running || view.entries.length === 0}>{t("Dry run")}</button>
+            <button
+              class="btn {mode === 'permanent' ? 'danger' : 'primary'}"
+              onclick={() => run(mode)}
+              disabled={running || !canRun}
+            >
+              <Icon name="trash" size={16} />
+              {mode === "permanent" ? t("Delete permanently") : t("Move to Trash")}
+            </button>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
@@ -277,7 +369,11 @@
     <div class="sheet">
       <h2 id="force-title">{tn(overridable.length, "Force clean {count} skipped item?", "Force clean {count} skipped items?", { count: overridable.length })}</h2>
       <p class="muted">
-        {t("Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the review, or files stored in the cloud.")}
+        {tn(
+          overridable.length,
+          "Spacerise skipped it on purpose: it may be work in a git repository, app data, a file that changed after the review, or a file stored in the cloud.",
+          "Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the review, or files stored in the cloud.",
+        )}
         {#if mode === "permanent"}
           <strong class="danger-text">{t("Everything in this review will be deleted permanently, with no way to restore it.")}</strong>
         {:else}
@@ -288,7 +384,7 @@
         <label class="dont-ask"><input type="checkbox" bind:checked={dontAskAgain} /> {t("Don't ask me again")}</label>
       {/if}
       <div class="actions">
-        <button class="btn" onclick={() => confirmDialog?.close()}>{t("Cancel")}</button>
+        <button class="btn" bind:this={cancelForce} onclick={() => confirmDialog?.close()}>{t("Cancel")}</button>
         <button class="btn danger" onclick={forceAndClean}>
           <Icon name="trash" size={16} />
           {mode === "permanent" ? t("Force and delete permanently") : t("Force and move to Trash")}
@@ -327,6 +423,10 @@
     margin: 0;
   }
 
+  h2:focus {
+    outline: none;
+  }
+
   .big {
     font-size: 28px;
     font-weight: 700;
@@ -338,7 +438,8 @@
     padding: 4px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    max-height: 300px;
+    flex-shrink: 0;
+    max-height: min(300px, 36vh);
     overflow-y: auto;
   }
 
@@ -388,7 +489,7 @@
     font-size: 12px;
   }
 
-  .refused-toggle {
+  .toggle {
     align-self: flex-start;
     color: var(--text-muted);
   }
@@ -467,11 +568,26 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+    padding: 8px 12px;
     border-radius: 10px;
-    background: var(--danger-soft);
+    background: var(--surface-2);
     font-size: 13px;
+  }
+
+  .verify {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .protected {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
   }
 
   .lock {
@@ -492,6 +608,24 @@
 
   .danger-text {
     color: var(--danger);
+  }
+
+  /* Always in sight: with a long list, progress and Stop would be below the fold. */
+  .footer {
+    position: sticky;
+    bottom: -22px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0 -24px -22px;
+    padding: 10px 24px 22px;
+    background: var(--surface);
+  }
+
+  .progress .mono {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .actions {

@@ -3,7 +3,9 @@
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "../lib/api";
   import { formatBytes, formatDateTime, shortPath } from "../lib/format";
-  import { ui } from "../lib/app.svelte";
+  import { openTrash, ui } from "../lib/app.svelte";
+  import EmptyState from "../components/EmptyState.svelte";
+  import Icon from "../components/Icon.svelte";
 
   let records = $state<api.HistoryRecord[]>([]);
   let loading = $state(true);
@@ -31,7 +33,10 @@
     failed: "Failed",
   };
 
-  const totalFreed = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + r.freedBytes, 0));
+  const totalCleaned = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + r.freedBytes, 0));
+
+  /** Items moved to the trash still take up space until it is emptied. */
+  const usedTrash = $derived(records.some((r) => r.results.some((x) => x.outcome.status === "trashed")));
 
   function toggle(i: number) {
     if (open.has(i)) open.delete(i);
@@ -47,18 +52,25 @@
     </div>
     {#if records.length > 0}
       <div class="total">
-        <span class="muted">{t("Freed so far")}</span>
-        <strong>{formatBytes(totalFreed)}</strong>
+        <span class="muted">{t("Cleaned so far")}</span>
+        <strong>{formatBytes(totalCleaned)}</strong>
       </div>
     {/if}
   </header>
+
+  {#if usedTrash}
+    <div class="trash-note">
+      <span class="muted">{t("Items moved to the Trash free up space only when you empty it.")}</span>
+      <button class="btn small" onclick={openTrash}><Icon name="trash" size={14} /> {t("Open Trash")}</button>
+    </div>
+  {/if}
 
   {#if loading}
     <p class="muted">{t("Loading…")}</p>
   {:else if error}
     <p class="error">{tb(error)}</p>
   {:else if records.length === 0}
-    <div class="card empty"><p class="muted">{t("No cleans yet.")}</p></div>
+    <EmptyState icon="history" heading={t("No cleans yet.")} body={t("After your first clean, you will find here what was removed and when.")} />
   {:else}
     <ul class="card records">
       {#each records as record, i (record.startedAt + ":" + i)}
@@ -66,16 +78,16 @@
           <button class="summary" onclick={() => toggle(i)} aria-expanded={open.has(i)}>
             <span class="when">{formatDateTime(record.startedAt)}</span>
             <span class="badge {record.mode === 'permanent' ? 'caution' : 'neutral'}">{t(MODE_LABEL[record.mode])}</span>
-            <span class="muted">{tn(record.cleaned, "{count} item", "{count} items", { count: record.cleaned })}{record.failed ? ` · ${t("{count} failed", { count: record.failed })}` : ""} · {tb(record.source)}</span>
-            <span class="freed">{formatBytes(record.freedBytes)}</span>
+            <span class="muted info">{tn(record.cleaned, "{count} item", "{count} items", { count: record.cleaned })}{record.failed ? ` · ${tn(record.failed, "{count} failed", "{count} items failed", { count: record.failed })}` : ""} · {tb(record.source)}</span>
+            <span class="amount">{formatBytes(record.freedBytes)}</span>
           </button>
           {#if open.has(i)}
             <ul class="items">
               {#each record.results as r, j (j)}
                 <li>
                   <span class="mono path">{shortPath(r.label, ui.home)}</span>
-                  <span class="muted small">{t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
-                  <span class="small">{formatBytes(r.size)}</span>
+                  <span class="muted small">{r.partlyFreed > 0 ? t("Partly removed") : t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
+                  <span class="small">{formatBytes(r.partlyFreed || r.size)}</span>
                 </li>
               {/each}
             </ul>
@@ -118,12 +130,17 @@
     color: var(--safe);
   }
 
-  .empty {
-    padding: 18px;
+  .total span,
+  .total strong {
+    white-space: nowrap;
   }
 
-  .empty p {
-    margin: 0;
+  .trash-note {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 13px;
   }
 
   .records {
@@ -152,7 +169,30 @@
     background: var(--surface-2);
   }
 
-  .freed {
+  @media (max-width: 900px) {
+    .summary {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 4px 12px;
+    }
+
+    .summary .when {
+      grid-area: 1 / 1 / 2 / 3;
+    }
+
+    .summary .badge {
+      grid-area: 2 / 1;
+    }
+
+    .summary .info {
+      grid-area: 2 / 2;
+    }
+
+    .summary .amount {
+      grid-area: 1 / 3 / 3 / 4;
+    }
+  }
+
+  .amount {
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }

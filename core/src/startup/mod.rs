@@ -17,6 +17,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod matching;
 #[cfg(windows)]
 mod windows;
 
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use self::matching::{Launch, Running, in_store_package, plain_name};
 use crate::rules::{Risk, glob};
 use crate::{Error, Result};
 
@@ -94,13 +96,19 @@ pub struct StartupItem {
     pub running: bool,
     /// Memory used by its processes right now, in bytes.
     pub memory: u64,
-    /// Process ids that belong to it.
+    /// Process ids that certainly belong to it.
     pub pids: Vec<u32>,
+    /// A program with the same name is running, but it may be another one (for example, a
+    /// different Python script), so Spacerise does not stop it.
+    pub uncertain: bool,
     /// Suggestion to turn it off, for programs most people do not need running.
     pub suggestion: Option<Suggestion>,
-    /// Executable file name used to find its processes (lowercase, no `.exe`).
+    /// Executable file name (lowercase, no `.exe`), for suggestions.
     #[serde(skip)]
     pub(crate) exe_name: Option<String>,
+    /// The exact program it runs, used to find its processes.
+    #[serde(skip)]
+    pub(crate) launch: Option<Launch>,
     /// File the item comes from (plist, `.desktop` file, shortcut), when there is one.
     #[serde(skip)]
     pub(crate) source: Option<PathBuf>,
@@ -121,6 +129,7 @@ impl StartupItem {
     ) -> Self {
         StartupItem {
             exe_name: exe_name(&command),
+            launch: Launch::from_command(&command, cfg!(windows)),
             id,
             name,
             kind,
@@ -131,9 +140,45 @@ impl StartupItem {
             running: false,
             memory: 0,
             pids: Vec::new(),
+            uncertain: false,
             suggestion: None,
             source: None,
         }
+    }
+
+    /// Whether `process` certainly belongs to this item.
+    fn owns(&self, process: &Running) -> bool {
+        if self.kind == StartupKind::BackgroundApp {
+            return self.exe_name.as_ref() == Some(&process.name)
+                && process
+                    .exe
+                    .as_ref()
+                    .is_some_and(|exe| in_store_package(exe, self.key()));
+        }
+        self.launch.as_ref().is_some_and(|l| l.runs(process))
+    }
+
+    /// Fills in what is running. Pids reported by the system's own service manager are kept.
+    fn find_processes(&mut self, processes: &[Running]) {
+        // systemd knows whether its own services run: names are never compared for them.
+        if !self.running && self.kind != StartupKind::SystemdService {
+            self.pids = processes
+                .iter()
+                .filter(|p| self.owns(p))
+                .map(|p| p.pid)
+                .collect();
+            self.running = !self.pids.is_empty();
+            self.uncertain = !self.running
+                && self
+                    .exe_name
+                    .as_ref()
+                    .is_some_and(|name| processes.iter().any(|p| &p.name == name));
+        }
+        self.memory = processes
+            .iter()
+            .filter(|p| self.pids.contains(&p.pid))
+            .map(|p| p.memory)
+            .sum();
     }
 
     /// The part of the id after `<kind>:`.
@@ -277,20 +322,21 @@ fn unquoted_exe_end(command: &str) -> Option<usize> {
     command.to_ascii_lowercase().find(".exe").map(|i| i + 4)
 }
 
-/// Running processes by lowercase executable name (without `.exe`): pids and memory.
+/// Running processes that a startup item may own.
 ///
 /// Only the current user's processes are listed, never system ones or Spacerise itself, so
 /// "Stop now" can only reach what this user started.
-fn process_index() -> HashMap<String, (Vec<u32>, u64)> {
+fn running_processes() -> Vec<Running> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
     let kind = ProcessRefreshKind::nothing()
         .with_memory()
         .with_exe(UpdateKind::OnlyIfNotSet)
+        .with_cmd(UpdateKind::OnlyIfNotSet)
         .with_user(UpdateKind::OnlyIfNotSet)
         .without_tasks();
     let Ok(mut sys) = System::new_with_specifics(RefreshKind::nothing().with_processes(kind))
     else {
-        return HashMap::new();
+        return Vec::new();
     };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let me = sysinfo::get_current_pid()
@@ -298,27 +344,26 @@ fn process_index() -> HashMap<String, (Vec<u32>, u64)> {
         .and_then(|pid| sys.process(pid))
         .and_then(|p| p.user_id().cloned());
     let lineage = crate::memory::own_lineage(&sys);
-    let mut index: HashMap<String, (Vec<u32>, u64)> = HashMap::new();
-    for (pid, process) in sys.processes() {
-        let owned = matches!((&me, process.user_id()), (Some(me), Some(owner)) if me == owner);
-        if !owned
-            || lineage.contains(pid)
-            || crate::memory::is_protected(&process.name().to_string_lossy())
-        {
-            continue;
-        }
-        let name = process
-            .exe()
-            .and_then(|e| e.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| process.name().to_string_lossy().into_owned())
-            .to_lowercase();
-        let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
-        let entry = index.entry(name).or_default();
-        entry.0.push(pid.as_u32());
-        entry.1 += process.memory();
-    }
-    index
+    sys.processes()
+        .iter()
+        .filter(|(pid, process)| {
+            let owned = matches!((&me, process.user_id()), (Some(me), Some(owner)) if me == owner);
+            owned
+                && !lineage.contains(pid)
+                && !crate::memory::is_protected(&process.name().to_string_lossy())
+        })
+        .map(|(pid, process)| Running {
+            pid: pid.as_u32(),
+            memory: process.memory(),
+            exe: process.exe().map(Path::to_path_buf),
+            name: plain_name(process.exe().unwrap_or(Path::new(process.name()))),
+            command: process
+                .cmd()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect(),
+        })
+        .collect()
 }
 
 /// Every program that starts by itself on this computer, suggested ones first.
@@ -332,22 +377,9 @@ pub fn list_startup_items() -> Vec<StartupItem> {
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let mut items: Vec<StartupItem> = Vec::new();
 
-    let processes = process_index();
+    let processes = running_processes();
     for item in &mut items {
-        if !item.running
-            && let Some(name) = &item.exe_name
-            && let Some((pids, memory)) = processes.get(name)
-        {
-            item.running = true;
-            item.pids = pids.clone();
-            item.memory = *memory;
-        } else if item.running && item.memory == 0 {
-            item.memory = item
-                .exe_name
-                .as_ref()
-                .and_then(|n| processes.get(n))
-                .map_or(0, |(_, m)| *m);
-        }
+        item.find_processes(&processes);
         let key = item.key().to_string();
         let exe = item.exe_name.clone().unwrap_or_default();
         let candidates = [key.as_str(), item.name.as_str(), exe.as_str()];
@@ -422,12 +454,18 @@ pub fn stop(id: &str) -> Result<()> {
 
 fn stop_item(item: &StartupItem) -> Result<()> {
     #[cfg(target_os = "macos")]
-    if macos::stop(item).is_ok() && item.kind == StartupKind::LaunchAgent {
+    if item.kind == StartupKind::LaunchAgent && macos::stop(item).is_ok() {
         return Ok(());
     }
     #[cfg(target_os = "linux")]
     if item.kind == StartupKind::SystemdService {
         return linux::stop(item);
+    }
+    if item.uncertain {
+        return Err(Error::InvalidInput(format!(
+            "nothing was stopped: a program like {} is running, but Spacerise cannot tell for sure that it is this one",
+            item.name
+        )));
     }
     crate::memory::stop_processes(&item.pids, &item.name)
 }
@@ -487,6 +525,42 @@ pub(crate) fn parse_launchctl_list(output: &str) -> HashMap<String, u32> {
             let _status = parts.next()?;
             let label = parts.next()?.trim().to_string();
             Some((label, pid))
+        })
+        .collect()
+}
+
+/// Parses `systemctl list-unit-files` (name and state): unit → enabled. Templates are left
+/// out.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_unit_files(output: &str) -> Vec<(String, bool)> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let unit = columns.next().filter(|u| !u.contains('@'))?;
+            let enabled = match columns.next()? {
+                "enabled" => true,
+                "disabled" => false,
+                _ => return None,
+            };
+            Some((unit.to_string(), enabled))
+        })
+        .collect()
+}
+
+/// Parses `systemctl show --property=Id,MainPID` for several units: unit → main process.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_main_pids(output: &str) -> HashMap<String, u32> {
+    output
+        .split("\n\n")
+        .filter_map(|block| {
+            let value = |key: &str| {
+                block
+                    .lines()
+                    .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            };
+            let pid = value("MainPID")?.parse().ok().filter(|p| *p != 0)?;
+            Some((value("Id")?.to_string(), pid))
         })
         .collect()
 }
@@ -655,6 +729,91 @@ mod tests {
             parse_launchctl_list("PID\tStatus\tLabel\n123\t0\tcom.foo.agent\n-\t0\tcom.idle\n");
         assert_eq!(list.get("com.foo.agent"), Some(&123));
         assert!(!list.contains_key("com.idle"));
+    }
+
+    #[test]
+    fn parses_systemctl_output() {
+        // Older versions print two columns, newer ones add the vendor preset.
+        let units = parse_unit_files(
+            "syncthing.service enabled enabled\nmpd.service disabled enabled\nfoo.service disabled\nx@.service enabled enabled\ny.service static -\n",
+        );
+        assert_eq!(
+            units,
+            vec![
+                ("syncthing.service".to_string(), true),
+                ("mpd.service".to_string(), false),
+                ("foo.service".to_string(), false),
+            ]
+        );
+        let pids =
+            parse_main_pids("MainPID=42\nId=syncthing.service\n\nMainPID=0\nId=mpd.service\n");
+        assert_eq!(pids.get("syncthing.service"), Some(&42));
+        assert_eq!(pids.len(), 1);
+    }
+
+    fn item(command: &str) -> StartupItem {
+        StartupItem::new(
+            "run-user:x".into(),
+            "x".into(),
+            StartupKind::RunEntry,
+            command.into(),
+            true,
+        )
+    }
+
+    #[test]
+    fn same_name_elsewhere_is_uncertain_and_never_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("python3");
+        std::fs::write(&path, "").unwrap();
+        let mut entry = item(&format!("\"{}\" sync.py", path.display()));
+        let other = Running {
+            pid: 4_000_000,
+            memory: 7,
+            exe: Some(path.clone()),
+            name: "python3".into(),
+            command: vec!["python3".into(), "work.py".into()],
+        };
+        entry.find_processes(std::slice::from_ref(&other));
+        assert!(!entry.running && entry.pids.is_empty() && entry.uncertain);
+        assert_eq!(entry.memory, 0);
+        let err = stop_item(&entry).unwrap_err().to_string();
+        assert!(err.contains("nothing was stopped"), "{err}");
+
+        let mut mine = other;
+        mine.command[1] = "sync.py".into();
+        entry.find_processes(&[mine]);
+        assert!(entry.running && !entry.uncertain);
+        assert_eq!((entry.pids.as_slice(), entry.memory), (&[4_000_000][..], 7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_exact_command_is_found_among_real_processes() {
+        // Two interpreters with the same name, running different things.
+        let run = |seconds: &str| {
+            std::process::Command::new("/bin/sleep")
+                .arg(seconds)
+                .spawn()
+                .unwrap()
+        };
+        let (mut mine, mut other) = (run("61.25"), run("62.25"));
+        let mut entry = item("/bin/sleep 61.25");
+        // A process may need a moment to become the new program.
+        for _ in 0..50 {
+            entry.running = false;
+            entry.find_processes(&running_processes());
+            if entry.running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let pids = entry.pids.clone();
+        for child in [&mut mine, &mut other] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(pids, vec![mine.id()]);
     }
 
     #[test]

@@ -45,3 +45,9 @@
 >
   <path d={PATHS[name] ?? ""} />
 </svg>
+
+<style>
+  svg {
+    flex-shrink: 0;
+  }
+</style>

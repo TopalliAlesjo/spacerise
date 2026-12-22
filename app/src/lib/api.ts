@@ -121,6 +121,7 @@ export const userFolders = () => invoke<UserFolders>("user_folders");
 export const fullDiskAccess = () => invoke<AccessStatus>("full_disk_access");
 export const openFullDiskAccessSettings = () => invoke<void>("open_full_disk_access_settings");
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
+export const openTrash = () => invoke<void>("open_trash");
 export const cancelOperation = () => invoke<void>("cancel_operation");
 export const currentScan = () => invoke<ScanSummary | null>("current_scan");
 export const listChildren = (id: number, limit = 300) =>
@@ -200,11 +201,22 @@ export interface CleanItem {
   category: Category;
 }
 
+export interface ToVerify {
+  path: string;
+  size: number;
+  count: number;
+  examples: string[];
+}
+
 export interface Finding {
   rule: Rule;
   size: number;
   error: string | null;
   skippedRecent: number;
+  /** Items the safety guard refuses, for example work in a git repository. */
+  skippedProtected: number;
+  /** DLL files, and folders kept because they contain some. Never items, never in `size`. */
+  toVerify: ToVerify[];
   items: CleanItem[];
 }
 
@@ -245,6 +257,8 @@ export interface Refused {
   path: string | null;
   message: string;
   overridable: boolean;
+  /** Set when it is refused because it is, or contains, DLL files. */
+  verify: { count: number; examples: string[] } | null;
 }
 
 export interface PlanView {
@@ -268,6 +282,8 @@ export interface EntryResult {
   size: number;
   ruleId: string;
   outcome: Outcome;
+  /** Bytes removed permanently before a deletion that ended early. */
+  partlyFreed: number;
 }
 
 export interface CleanReport {
@@ -452,6 +468,8 @@ export interface StartupItem {
   running: boolean;
   memory: number;
   pids: number[];
+  /** A program with the same name is running, but it may be another one: never stopped. */
+  uncertain: boolean;
   suggestion: { risk: Risk; name: string; reason: string } | null;
 }
 

@@ -6,7 +6,8 @@
   import FdaBanner from "../components/FdaBanner.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
-  import { scanState, startScan } from "../lib/app.svelte";
+  import { scanState, startScan, ui } from "../lib/app.svelte";
+  import { cleanState, runAnalysis } from "../lib/clean.svelte";
 
   let disks = $state<api.DiskInfo[]>([]);
   let folders = $state<api.UserFolders | null>(null);
@@ -30,6 +31,12 @@
     if (typeof picked === "string") startScan(picked);
   }
 
+  /** Opens Smart Clean and analyzes, unless results are already there (or on their way). */
+  function freeUpSpace() {
+    ui.view = "clean";
+    if (cleanState.status === "idle" || cleanState.status === "error") runAnalysis();
+  }
+
   const quick = $derived(
     folders
       ? [
@@ -44,7 +51,6 @@
 <section class="page">
   <header>
     <h1>{t("Overview")}</h1>
-    <p class="muted">{t("Pick a disk or folder to see what takes up space.")}</p>
   </header>
 
   <FdaBanner bind:status={fda} />
@@ -53,7 +59,21 @@
     <p class="error">{t("Could not read disks: {error}", { error: tb(error) })}</p>
   {/if}
 
-  <h2>{t("Disks")}</h2>
+  <section class="card free" aria-labelledby="free-title">
+    <span class="free-icon"><Icon name="sparkles" size={26} /></span>
+    <div class="free-text">
+      <h2 id="free-title">{t("Free up space")}</h2>
+      <p class="muted">{t("Find files you can remove. Nothing is deleted until you confirm.")}</p>
+    </div>
+    <button class="btn primary big" onclick={freeUpSpace}>
+      {cleanState.status === "running" || cleanState.status === "done" ? t("Show results") : t("Analyze")}
+    </button>
+  </section>
+
+  <div>
+    <h2>{t("Disks")}</h2>
+    <p class="muted hint">{t("Pick a disk or folder to see what takes up space.")}</p>
+  </div>
   {#if loading}
     <p class="muted">{t("Reading disks…")}</p>
   {:else}
@@ -73,7 +93,7 @@
             <span>{@html th("<strong>{free}</strong> free of {total}", { free: formatBytes(disk.available), total: formatBytes(disk.total) })}</span>
           </div>
           <button
-            class="btn primary"
+            class="btn"
             disabled={scanState.status === "scanning"}
             onclick={() => startScan(disk.scanRoot)}
           >
@@ -113,8 +133,47 @@
     max-width: 980px;
   }
 
-  header p {
-    margin: 4px 0 0;
+  .hint {
+    margin: 2px 0 0;
+    font-size: 13px;
+  }
+
+  .free {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 20px;
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
+
+  .free-icon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 50px;
+    height: 50px;
+    border-radius: 14px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .free-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .free h2 {
+    margin: 0;
+    font-size: 18px;
+  }
+
+  .free p {
+    margin: 2px 0 0;
+  }
+
+  .btn.big {
+    padding: 10px 22px;
+    font-size: 15px;
   }
 
   h2 {

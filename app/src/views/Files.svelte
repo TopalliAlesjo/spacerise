@@ -1,53 +1,16 @@
 <script lang="ts">
-  import { t, th, tb } from "../lib/i18n.svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { t, th, tn, tb } from "../lib/i18n.svelte";
+  import EmptyState from "../components/EmptyState.svelte";
   import FileTable from "../components/FileTable.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
-  import { preview, reviewPaths, ui } from "../lib/app.svelte";
+  import { reviewPaths, ui } from "../lib/app.svelte";
+  import { fileFinders, filesOptions as options, findFiles } from "../lib/finders.svelte";
 
-  type Tab = "large" | "old";
-  let tab = $state<Tab>("large");
-  let minLarge = $state(500e6);
-  let onlyType = $state<api.FileType | null>(null);
-  let months = $state(6);
-  let result = $state<api.FoundFiles | null>(null);
-  let running = $state(false);
-  let progress = $state<api.ScanProgress | null>(null);
-  let error = $state("");
-  const selected = new SvelteSet<string>();
-
-  async function find() {
-    running = true;
-    error = "";
-    result = null;
-    progress = null;
-    selected.clear();
-    try {
-      result = tab === "large" ? await api.largeFiles(minLarge, 500, onlyType, (p) => (progress = p)) : await api.oldFiles(months, 1e6);
-    } catch (e) {
-      const message = api.errorMessage(e);
-      if (message !== "cancelled") error = message;
-    } finally {
-      running = false;
-    }
-  }
-
-  function switchTab(next: Tab) {
-    tab = next;
-    result = null;
-    selected.clear();
-  }
-
-  // Results are stale after a clean.
-  let seen = preview.cleans;
-  $effect(() => {
-    if (preview.cleans !== seen) {
-      seen = preview.cleans;
-      result = null;
-      selected.clear();
-    }
-  });
+  const tab = $derived(options.tab);
+  const finder = $derived(fileFinders[tab]);
+  const selected = $derived(finder.selected);
+  const { result, running, progress, error } = $derived(finder.state);
 
   const selectedSize = $derived(result ? result.files.filter((f) => selected.has(f.path)).reduce((s, f) => s + f.size, 0) : 0);
 </script>
@@ -58,16 +21,16 @@
     <p class="muted">{t("Nothing here is selected for you: these may be files you still want. Review each one.")}</p>
   </header>
 
-  <div class="tabs" role="tablist">
-    <button role="tab" aria-selected={tab === "large"} class:active={tab === "large"} onclick={() => switchTab("large")}>{t("Large files")}</button>
-    <button role="tab" aria-selected={tab === "old"} class:active={tab === "old"} onclick={() => switchTab("old")}>{t("Old files")}</button>
+  <div class="tabs" role="group" aria-label={t("Large & old files")}>
+    <button aria-pressed={tab === "large"} class:active={tab === "large"} onclick={() => (options.tab = "large")}>{t("Large files")}</button>
+    <button aria-pressed={tab === "old"} class:active={tab === "old"} onclick={() => (options.tab = "old")}>{t("Old files")}</button>
   </div>
 
   <div class="controls">
     {#if tab === "large"}
       <label>
         {t("At least")}
-        <select bind:value={minLarge}>
+        <select bind:value={options.minLarge}>
           <option value={100e6}>100 MB</option>
           <option value={500e6}>500 MB</option>
           <option value={1e9}>1 GB</option>
@@ -76,7 +39,7 @@
       </label>
       <label>
         {t("Type")}
-        <select bind:value={onlyType}>
+        <select bind:value={options.onlyType}>
           <option value={null}>{t("All files")}</option>
           {#each api.FILE_TYPES as ft (ft.id)}<option value={ft.id}>{t(ft.label)}</option>{/each}
         </select>
@@ -85,7 +48,7 @@
     {:else}
       <label>
         {t("Not used for")}
-        <select bind:value={months}>
+        <select bind:value={options.months}>
           <option value={3}>{t("3 months")}</option>
           <option value={6}>{t("6 months")}</option>
           <option value={12}>{t("1 year")}</option>
@@ -95,23 +58,23 @@
       <span class="muted small">{t("In Downloads and Desktop. “Last used” is approximate on some systems.")}</span>
     {/if}
     {#if running}
-      <button class="btn" onclick={() => api.cancelOperation()}>{t("Cancel")}</button>
+      <button class="btn" onclick={finder.cancel}>{t("Cancel")}</button>
     {:else}
-      <button class="btn primary" onclick={find}>{t("Find")}</button>
+      <button class="btn primary" onclick={() => findFiles(tab)}>{t("Find")}</button>
     {/if}
   </div>
 
   {#if running}
     <p class="muted">
       {t("Searching…")}
-      {#if progress}{t("{count} files scanned", { count: formatCount(progress.files) })}{/if}
+      {#if progress}{tn(progress.files, "{count} file scanned", "{count} files scanned", { count: formatCount(progress.files) })}{/if}
     </p>
   {/if}
   {#if error}<p class="error">{tb(error)}</p>{/if}
 
   {#if result}
     <p class="muted small">
-      {t("{count} files in {folders}", { count: formatCount(result.files.length), folders: result.roots.map((r) => shortPath(r, ui.home)).join(", ") })}
+      {tn(result.files.length, "{count} file in {folders}", "{count} files in {folders}", { count: formatCount(result.files.length), folders: result.roots.map((r) => shortPath(r, ui.home)).join(", ") })}
     </p>
     {#if result.files.length > 0}
       <FileTable
@@ -121,9 +84,19 @@
         dateLabel={tab === "old" ? t("Last used") : t("Modified")}
       />
       <div class="bar card">
-        <span>{@html th("<strong>{count}</strong> selected · <strong>{size}</strong>", { count: selected.size, size: formatBytes(selectedSize) })}</span>
+        <span>{@html th(selected.size === 1 ? "<strong>{count}</strong> file selected · <strong>{size}</strong>" : "<strong>{count}</strong> files selected · <strong>{size}</strong>", { count: formatCount(selected.size), size: formatBytes(selectedSize) })}</span>
         <button class="btn primary" disabled={selected.size === 0} onclick={() => reviewPaths([...selected])}>{t("Review & remove…")}</button>
       </div>
+    {:else if tab === "large"}
+      <EmptyState icon="check" heading={t("No files this large")} body={t("Try a smaller size or another type.")} />
+    {:else}
+      <EmptyState icon="check" heading={t("No old files")} body={t("Everything in Downloads and Desktop was used more recently than that. Try a shorter time.")} />
+    {/if}
+  {:else if !running && !error}
+    {#if tab === "large"}
+      <EmptyState icon="file" heading={t("Find the files that take the most space")} body={t("Choose a size and a type, then press Find. You decide what to remove from the list.")} />
+    {:else}
+      <EmptyState icon="history" heading={t("Find files you no longer use")} body={t("Choose how long a file must have been unused, then press Find. You decide what to remove from the list.")} />
     {/if}
   {/if}
 </section>

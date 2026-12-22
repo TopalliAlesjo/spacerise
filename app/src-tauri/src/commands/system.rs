@@ -105,3 +105,34 @@ fn reveal(path: &Path) -> std::io::Result<()> {
         .spawn()
         .map(|_| ())
 }
+
+/// Opens the system trash in Finder / Explorer / the file manager.
+#[tauri::command]
+pub fn open_trash() -> CmdResult<()> {
+    show_trash().map_err(err)
+}
+
+#[cfg(target_os = "macos")]
+fn show_trash() -> std::io::Result<()> {
+    let home = paths::home_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    Command::new("/usr/bin/open")
+        .arg(home.join(".Trash"))
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(windows)]
+fn show_trash() -> std::io::Result<()> {
+    Command::new("explorer")
+        .arg("shell:RecycleBinFolder")
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn show_trash() -> std::io::Result<()> {
+    Command::new("xdg-open")
+        .arg("trash:///")
+        .spawn()
+        .map(|_| ())
+}

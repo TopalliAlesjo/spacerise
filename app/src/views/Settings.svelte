@@ -4,7 +4,7 @@
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
   import { shortPath } from "../lib/format";
-  import { revealLabel, scanState, ui } from "../lib/app.svelte";
+  import { revealLabel, scanState, showInFileManager, ui } from "../lib/app.svelte";
 
   let settings = $state<api.SettingsView | null>(null);
   let error = $state("");
@@ -76,11 +76,10 @@
 
   <section class="card block">
     <h2 id="language-title">{t("Language")}</h2>
-    <div class="segmented" role="radiogroup" aria-labelledby="language-title">
+    <div class="segmented" role="group" aria-labelledby="language-title">
       {#each LANGUAGES as lang (lang.value)}
         <button
-          role="radio"
-          aria-checked={i18n.setting === lang.value}
+          aria-pressed={i18n.setting === lang.value}
           class:active={i18n.setting === lang.value}
           onclick={() => setLanguage(lang.value)}
         >
@@ -106,7 +105,7 @@
           <li>
             <span class="shield"><Icon name="shield" size={16} /></span>
             <span class="mono path" title={path}>{shortPath(path, ui.home)}</span>
-            <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {path}" onclick={() => api.revealPath(path)}>
+            <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {path}" onclick={() => showInFileManager(path)}>
               <Icon name="reveal" size={14} />
             </button>
             <button class="btn small" onclick={() => remove(path)}>{t("Remove")}</button>

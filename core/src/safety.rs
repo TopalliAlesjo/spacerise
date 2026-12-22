@@ -13,9 +13,12 @@
 //! - is (or contains) credentials: keychains, `~/.ssh`, `~/.gnupg`, cloud CLI tokens, ...;
 //! - is a key folder itself (home, Desktop, Documents, Downloads, ...);
 //! - is app data (`~/Library`, `AppData`, `~/.config`, ...) and was not offered by a rule;
+//! - is, or contains at any depth, a DLL, driver or similar file (`dll`, `ocx`, `sys`, `drv`,
+//!   `cpl`): the user has to verify those by hand;
 //! - is inside a git work tree and not ignored by `.gitignore`, or is a `.git` folder,
 //!   or (for folders picked by hand) contains a git repository;
-//! - is a mount point, or a cloud-only placeholder;
+//! - is or contains a mount point, a cloud-only placeholder, a personal library or keychain,
+//!   or a folder that cannot be read;
 //! - changed since it was analysed (different kind, size or modification time).
 
 use std::collections::HashMap;
@@ -25,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::Serialize;
 
-use crate::scan::{Fingerprint, NodeKind, fingerprint};
+use crate::inspect::{Contents, Verify, inspect, is_volume_link, protected_name};
+use crate::scan::{CancelToken, Fingerprint, Measure, NodeKind};
 
 /// Who proposed a path for cleaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -63,8 +67,26 @@ pub enum Refusal {
         /// Details.
         detail: String,
     },
+    /// A DLL, driver or similar file, or a folder that contains some: the user must verify
+    /// them by hand. Never overridable.
+    NeedsVerification {
+        /// How many there are.
+        count: u64,
+        /// Up to three of their paths.
+        examples: Vec<String>,
+    },
     /// The root of another file system.
     MountPoint,
+    /// Another file system is mounted somewhere inside.
+    ContainsMount {
+        /// Where.
+        folder: String,
+    },
+    /// A folder inside cannot be read, so what it holds cannot be checked.
+    Unreadable {
+        /// The folder.
+        folder: String,
+    },
     /// Only a cloud placeholder: deleting it would delete the file in the cloud.
     CloudOnly,
     /// Changed since it was analysed.
@@ -80,7 +102,8 @@ impl Refusal {
     /// Whether the user can override this refusal with "Force". Soft protections guard
     /// against likely mistakes (work in a git repository, app data, a file that changed, a
     /// cloud-only file). Hard ones (system folders, other users, key folders, credentials,
-    /// folders the user protected, other disks) can never be overridden.
+    /// DLLs and drivers, unreadable folders, folders the user protected, other disks) can
+    /// never be overridden.
     pub fn overridable(&self) -> bool {
         matches!(
             self,
@@ -90,6 +113,17 @@ impl Refusal {
                 | Refusal::CloudOnly
                 | Refusal::Changed
         )
+    }
+
+    /// The files to verify by hand, when that is why the path was refused.
+    pub fn verify(&self) -> Option<Verify> {
+        match self {
+            Refusal::NeedsVerification { count, examples } => Some(Verify {
+                count: *count,
+                examples: examples.clone(),
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -104,7 +138,19 @@ impl std::fmt::Display for Refusal {
             Refusal::AppData => write!(f, "app data folder (only cleaned by rules)"),
             Refusal::OutsideHome => write!(f, "outside your home and temporary folders"),
             Refusal::Git { detail } => write!(f, "git: {detail}"),
+            Refusal::NeedsVerification { count: 1, .. } => {
+                write!(f, "DLL or driver file to verify by hand")
+            }
+            Refusal::NeedsVerification { count, .. } => {
+                write!(f, "{count} DLL or driver files to verify by hand")
+            }
             Refusal::MountPoint => write!(f, "root of another disk"),
+            Refusal::ContainsMount { folder } => {
+                write!(f, "another disk is mounted inside: {folder}")
+            }
+            Refusal::Unreadable { folder } => {
+                write!(f, "cannot be read, so it cannot be checked: {folder}")
+            }
             Refusal::CloudOnly => write!(f, "cloud-only file (delete it in the cloud app)"),
             Refusal::Changed => write!(f, "changed since the analysis"),
             Refusal::UserProtected { folder } => {
@@ -121,6 +167,7 @@ pub struct Approved {
     fingerprint: Fingerprint,
     origin: Origin,
     forced: bool,
+    measure: Measure,
 }
 
 impl Approved {
@@ -139,6 +186,10 @@ impl Approved {
     /// Whether soft protections were overridden ("Force").
     pub fn forced(&self) -> bool {
         self.forced
+    }
+    /// Size, file count and dates when approved.
+    pub fn measure(&self) -> Measure {
+        self.measure
     }
 }
 
@@ -159,19 +210,34 @@ pub struct GuardConfig {
     pub app_data: Vec<PathBuf>,
     /// Folders the user protected in Settings: never cleaned, nor anything inside them.
     pub user_protected: Vec<PathBuf>,
+    /// Folders that make up the trash, checked before it is emptied (see
+    /// [`crate::providers::trash_bin`]).
+    pub trash: Vec<PathBuf>,
 }
 
-/// File-name endings that are always protected, wherever they are.
-const PROTECTED_SUFFIXES: &[&str] = &[
-    ".keychain",
-    ".keychain-db",
-    ".photoslibrary",
-    ".musiclibrary",
-    ".tvlibrary",
-    ".photolibrary",
-    ".aplibrary",
-    ".fcpbundle",
+/// Credentials of command-line tools, relative to the home folder. The same on every OS.
+const CREDENTIALS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".netrc",
+    "_netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/op",
 ];
+
+/// Shared temporary folders: key folders that may still be a rule root.
+const SHARED_TEMP: &[&str] = &["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
 
 impl GuardConfig {
     /// The protected list for the current user and OS, including the folders the user
@@ -183,9 +249,11 @@ impl GuardConfig {
         let mut config = GuardConfig {
             home: home.clone(),
             rule_roots: vec![std::env::temp_dir()],
+            trash: crate::providers::trash_bin::locations(),
             ..GuardConfig::default()
         };
         let h = |p: &str| home.join(p);
+        config.secrets.extend(CREDENTIALS.iter().map(|p| h(p)));
 
         if cfg!(windows) {
             let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
@@ -223,6 +291,9 @@ impl GuardConfig {
                     "AppData/Roaming/Microsoft/Crypto",
                     "AppData/Local/Microsoft/Vault",
                     "AppData/Roaming/Microsoft/SystemCertificates",
+                    "AppData/Roaming/gnupg",
+                    "AppData/Roaming/gcloud",
+                    "AppData/Roaming/GitHub CLI",
                     "OneDrive",
                 ]
                 .map(h),
@@ -264,22 +335,6 @@ impl GuardConfig {
             );
             config.secrets.extend(
                 [
-                    ".ssh",
-                    ".gnupg",
-                    ".aws",
-                    ".azure",
-                    ".kube",
-                    ".docker",
-                    ".password-store",
-                    ".netrc",
-                    ".git-credentials",
-                    ".npmrc",
-                    ".pypirc",
-                    ".cargo/credentials",
-                    ".cargo/credentials.toml",
-                    ".config/gcloud",
-                    ".config/gh",
-                    ".config/op",
                     ".local/share/keyrings",
                     "Library/Keychains",
                     "Library/Mobile Documents",
@@ -349,6 +404,68 @@ fn canonical_or_same(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Like `canonicalize`, but what does not exist (yet) keeps its name below the deepest
+/// folder that does.
+fn canonical_deep(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|above| Some((above, above.canonicalize().ok()?)))
+        .and_then(|(above, real)| {
+            let rest = path.strip_prefix(above).ok()?;
+            Some(if rest.as_os_str().is_empty() {
+                real
+            } else {
+                real.join(rest)
+            })
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Every location a protected folder may mean: as typed, with links followed, and by its
+/// usual name on macOS. Only ever adds to what is protected.
+fn protected_locations(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    let mut add = |path: PathBuf| {
+        if !all.contains(&path) {
+            all.push(path);
+        }
+    };
+    for path in paths {
+        for reading in crate::settings::readings(path) {
+            let real = canonical_deep(&reading);
+            for form in [reading, real] {
+                if cfg!(target_os = "macos")
+                    && let Ok(rest) = form.strip_prefix("/System/Volumes/Data")
+                    && !rest.as_os_str().is_empty()
+                {
+                    add(Path::new("/").join(rest));
+                }
+                add(form);
+            }
+        }
+    }
+    all
+}
+
+/// macOS paths that name files in another way (`/.vol/<disk>/<file>`, `/.nofollow/...`,
+/// `/.resolve/<n>/...`): nothing on the protected list would match them.
+fn is_magic_path(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let data = Path::new("/System/Volumes/Data");
+    [Path::new("/"), data].iter().any(|top| {
+        within(path, top)
+            && path
+                .components()
+                .nth(top.components().count())
+                .is_some_and(|c| {
+                    [".vol", ".nofollow", ".resolve"]
+                        .iter()
+                        .any(|m| same_component(c.as_os_str(), m.as_ref()))
+                })
+    })
+}
+
 fn canonical_all(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().map(|p| canonical_or_same(p)).collect()
 }
@@ -410,12 +527,86 @@ fn resolve_for_checks(path: &Path, is_symlink: bool) -> Option<PathBuf> {
     let file_name = path.file_name()?;
     let parent = path.parent()?;
     let real = if is_symlink {
-        canonical_or_same(parent).join(file_name)
+        parent.canonicalize().map(|p| p.join(file_name))
     } else {
         path.canonicalize()
-            .unwrap_or_else(|_| canonical_or_same(parent).join(file_name))
+    };
+    // An existing path without a real name cannot be checked. Some Windows drives cannot
+    // give one: the name as written is all there is.
+    let real = match real {
+        Ok(real) => real,
+        Err(_) if cfg!(windows) => canonical_or_same(parent).join(file_name),
+        Err(_) => return None,
     };
     Some(data_volume_alias(&real).unwrap_or(real))
+}
+
+/// Whether a temporary folder may count as a place rules clean. A temp folder set to a drive,
+/// to a key folder or to something above one would open far more than temporary files.
+fn usable_rule_root(root: &Path, config: &GuardConfig) -> bool {
+    let shared = cfg!(unix) && SHARED_TEMP.iter().any(|t| same_path(root, Path::new(t)));
+    let holds = |list: &[PathBuf]| list.iter().any(|p| within(p, root));
+    root.is_absolute()
+        && root.parent().is_some()
+        && !within(&config.home, root)
+        && !config
+            .key_folders
+            .iter()
+            .any(|k| within(k, root) && !(shared && same_path(k, root)))
+        && !holds(&config.system)
+        && !holds(&config.app_data)
+}
+
+/// Drops trailing separators and `.` components. `link/` names the target of a link, and
+/// `link` the link itself: only the second form is ever checked and cleaned.
+pub(crate) fn normalise(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+/// Contents that can never be cleaned, whoever asks.
+fn hard_refusal(contents: &Contents) -> Option<Refusal> {
+    if contents.verify.count > 0 {
+        return Some(Refusal::NeedsVerification {
+            count: contents.verify.count,
+            examples: contents.verify.examples.clone(),
+        });
+    }
+    if let Some(path) = &contents.protected {
+        let what = path.file_name().and_then(protected_name);
+        return Some(Refusal::Protected {
+            what: format!("contains {} ({})", what.unwrap_or_default(), path.display()),
+        });
+    }
+    if let Some(folder) = &contents.mount {
+        return Some(Refusal::ContainsMount {
+            folder: folder.display().to_string(),
+        });
+    }
+    // Hard, because a folder nobody can list could hold any of the above.
+    contents
+        .unreadable
+        .as_ref()
+        .map(|folder| Refusal::Unreadable {
+            folder: folder.display().to_string(),
+        })
+}
+
+/// Contents that are likely a mistake to clean, but that "Force" accepts.
+fn soft_refusal(contents: &Contents, origin: Origin) -> Option<Refusal> {
+    if contents.cloud_only.is_some() {
+        return Some(Refusal::CloudOnly);
+    }
+    (origin == Origin::User && contents.repo.is_some()).then(|| Refusal::Git {
+        detail: "contains a git repository".into(),
+    })
+}
+
+/// Checks what [`inspect`] found inside a path.
+pub fn check_contents(contents: &Contents, origin: Origin) -> Result<(), Refusal> {
+    match hard_refusal(contents).or_else(|| soft_refusal(contents, origin)) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 impl SafetyGuard {
@@ -425,16 +616,28 @@ impl SafetyGuard {
     }
 
     /// A guard with an explicit configuration (used by tests).
-    pub fn new(config: GuardConfig) -> SafetyGuard {
-        let canon = GuardConfig {
+    pub fn new(mut config: GuardConfig) -> SafetyGuard {
+        config.user_protected = protected_locations(&config.user_protected);
+        let mut canon = GuardConfig {
             home: canonical_or_same(&config.home),
             rule_roots: canonical_all(&config.rule_roots),
             system: canonical_all(&config.system),
             key_folders: canonical_all(&config.key_folders),
             secrets: canonical_all(&config.secrets),
             app_data: canonical_all(&config.app_data),
-            user_protected: canonical_all(&config.user_protected),
+            user_protected: config.user_protected.clone(),
+            trash: config.trash.clone(),
         };
+        // A root must be usable under both of its names.
+        (config.rule_roots, canon.rule_roots) = config
+            .rule_roots
+            .iter()
+            .zip(&canon.rule_roots)
+            .filter(|(given, real)| {
+                usable_rule_root(given, &config) && usable_rule_root(real, &canon)
+            })
+            .map(|(given, real)| (given.clone(), real.clone()))
+            .unzip();
         #[cfg(unix)]
         let home_owner = {
             use std::os::unix::fs::MetadataExt;
@@ -454,6 +657,18 @@ impl SafetyGuard {
         &self.config
     }
 
+    /// Whether `folder` is safe to use as a temporary folder: not a drive, a key folder or
+    /// anything above one.
+    pub fn is_usable_temp(&self, folder: &Path) -> bool {
+        usable_rule_root(folder, &self.config)
+            && usable_rule_root(&canonical_or_same(folder), &self.canon)
+    }
+
+    /// Whether the trash may be emptied: not while it holds DLLs or drivers to verify.
+    pub fn check_trash(&self) -> Result<(), Refusal> {
+        crate::providers::trash_bin::check(&self.config.trash)
+    }
+
     /// Approves `path` for cleaning, or says why not. When `expected` is given, the path
     /// must still look the same (kind, length, modification time).
     pub fn approve(
@@ -465,24 +680,38 @@ impl SafetyGuard {
         self.approve_with(path, expected, origin, false)
     }
 
-    /// Checks an approved path again right before it is cleaned. Forced items keep their
-    /// other soft overrides, but must not have changed since they were forced: "Force"
-    /// accepts what the user saw then, not whatever is there later.
+    /// Checks an approved path again right before it is cleaned, comparing its contents too
+    /// (number of files, their size and the newest date).
     pub fn recheck(&self, approved: &Approved) -> Result<Approved, Refusal> {
+        self.recheck_with(approved, true)
+    }
+
+    /// Like [`SafetyGuard::recheck`]. `compare_contents` is off for caches in use, whose
+    /// files change all the time. Forced items keep their other soft overrides, but must not
+    /// have changed since they were forced: "Force" accepts what the user saw then, not
+    /// whatever is there later.
+    pub(crate) fn recheck_with(
+        &self,
+        approved: &Approved,
+        compare_contents: bool,
+    ) -> Result<Approved, Refusal> {
         let fresh = self.approve_with(
             approved.path(),
             Some(&approved.fingerprint()),
             approved.origin(),
             approved.forced(),
         )?;
-        if approved.forced() && !same_fingerprint(&approved.fingerprint(), &fresh.fingerprint()) {
+        let changed = !same_fingerprint(&approved.fingerprint(), &fresh.fingerprint())
+            || (compare_contents && !same_contents(&approved.measure, &fresh.measure));
+        if changed {
             return Err(Refusal::Changed);
         }
         Ok(fresh)
     }
 
     /// Like [`SafetyGuard::approve`], but with `force` the soft protections are skipped
-    /// (see [`Refusal::overridable`]). Hard protections always apply.
+    /// (see [`Refusal::overridable`]). Hard protections always apply, and are reported first:
+    /// a refusal is only called overridable when nothing else stands in the way.
     pub fn approve_with(
         &self,
         path: &Path,
@@ -490,50 +719,95 @@ impl SafetyGuard {
         origin: Origin,
         force: bool,
     ) -> Result<Approved, Refusal> {
-        // A soft refusal is ignored when forcing; a hard one always stops here.
-        let soft = |result: Result<(), Refusal>| match result {
-            Err(refusal) if force && refusal.overridable() => Ok(()),
-            other => other,
+        let path = normalise(path);
+        let mut soft = self.check_location(&path, origin)?;
+        let inspection = inspect(&path, &CancelToken::new()).map_err(|_| {
+            if std::fs::symlink_metadata(&path).is_ok() {
+                Refusal::Unreadable {
+                    folder: path.display().to_string(),
+                }
+            } else {
+                Refusal::Missing
+            }
+        })?;
+        if let Some(refusal) = hard_refusal(&inspection.contents) {
+            return Err(refusal);
+        }
+        soft = soft.or_else(|| soft_refusal(&inspection.contents, origin));
+        let measure = inspection.measure;
+        if expected.is_some_and(|e| !same_fingerprint(e, &measure.fingerprint)) {
+            soft = soft.or(Some(Refusal::Changed));
+        }
+        match soft {
+            Some(refusal) if !force => Err(refusal),
+            _ => Ok(Approved {
+                path,
+                fingerprint: measure.fingerprint,
+                origin,
+                forced: force,
+                measure,
+            }),
+        }
+    }
+
+    /// Checks everything about a path except what is inside it. Fast (no walk), so it can
+    /// filter candidates before they are measured; it never approves anything.
+    pub fn precheck(&self, path: &Path, origin: Origin) -> Result<(), Refusal> {
+        match self.check_location(&normalise(path), origin)? {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
+    }
+
+    /// The checks on a normalised path itself. A hard refusal is an error; the first soft
+    /// one is returned as a value.
+    fn check_location(&self, path: &Path, origin: Origin) -> Result<Option<Refusal>, Refusal> {
+        let invalid = |c: Component<'_>| match c {
+            Component::ParentDir | Component::CurDir => true,
+            // `file.dll::$DATA` names a stream of the file on Windows.
+            Component::Normal(name) => cfg!(windows) && name.to_string_lossy().contains(':'),
+            _ => false,
         };
-        if !path.is_absolute()
-            || path
-                .components()
-                .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
-        {
+        if !path.is_absolute() || path.components().any(invalid) {
             return Err(Refusal::InvalidPath);
         }
+        let magic = || Refusal::Protected {
+            what: "special system path".into(),
+        };
+        if is_magic_path(path) {
+            return Err(magic());
+        }
         let md = std::fs::symlink_metadata(path).map_err(|_| Refusal::Missing)?;
-        let real =
-            resolve_for_checks(path, md.file_type().is_symlink()).ok_or(Refusal::InvalidPath)?;
+        let is_symlink = md.file_type().is_symlink();
+        let real = resolve_for_checks(path, is_symlink).ok_or(Refusal::InvalidPath)?;
+        // A link can lead there too.
+        if is_magic_path(&real) {
+            return Err(magic());
+        }
         let given = data_volume_alias(path).unwrap_or_else(|| path.to_path_buf());
 
         // The path as given is compared with the list as configured, and the resolved
         // path with the resolved list (`/var` vs `/private/var` on macOS, for example).
         self.check_lists(&given, &self.config)?;
         self.check_lists(&real, &self.canon)?;
-        soft(self.check_scope(&given, &self.config, origin))?;
-        soft(self.check_scope(&real, &self.canon, origin))?;
         self.check_owner(&md)?;
-        if md.is_dir() && self.is_mount_point(&real, &md) {
+        if (md.is_dir() && self.is_mount_point(&real, &md)) || (is_symlink && is_volume_link(path))
+        {
             return Err(Refusal::MountPoint);
         }
-        if crate::scan::platform::is_cloud_only(&md) {
-            soft(Err(Refusal::CloudOnly))?;
-        }
-        soft(self.check_git(&real, md.is_dir(), origin))?;
-
-        let now = fingerprint(path).map_err(|_| Refusal::Missing)?;
-        if let Some(expected) = expected
-            && !same_fingerprint(expected, &now)
-        {
-            soft(Err(Refusal::Changed))?;
-        }
-        Ok(Approved {
-            path: path.to_path_buf(),
-            fingerprint: now,
-            origin,
-            forced: force,
-        })
+        let cloud = || {
+            if crate::scan::platform::is_cloud_only(&md) {
+                Err(Refusal::CloudOnly)
+            } else {
+                Ok(())
+            }
+        };
+        Ok(self
+            .check_scope(&given, &self.config, origin)
+            .and_then(|()| self.check_scope(&real, &self.canon, origin))
+            .and_then(|()| cloud())
+            .and_then(|()| self.check_git(&real, md.is_dir()))
+            .err())
     }
 
     /// Hard protections: never overridden.
@@ -547,6 +821,10 @@ impl SafetyGuard {
                 if within(key, path) {
                     return Err(Refusal::KeyFolder);
                 }
+            }
+            // The temporary folder itself stays; only what is in it can go.
+            if config.rule_roots.iter().any(|r| within(r, path)) {
+                return Err(Refusal::KeyFolder);
             }
             for folder in &config.user_protected {
                 if within(path, folder) || within(folder, path) {
@@ -565,6 +843,13 @@ impl SafetyGuard {
             let in_rule_root = config.rule_roots.iter().any(|r| within(path, r));
             if !in_rule_root {
                 for system in &config.system {
+                    // Some systems keep the home folders in a system folder (`/var/home` on
+                    // Fedora Silverblue): the user's own files are not system files.
+                    let holds_home =
+                        within(&config.home, system) && !same_path(&config.home, system);
+                    if holds_home && within(path, &config.home) {
+                        continue;
+                    }
                     if within(path, system) || within(system, path) {
                         return Err(Refusal::Protected {
                             what: format!("system folder ({})", system.display()),
@@ -582,18 +867,10 @@ impl SafetyGuard {
             }
         }
         for component in path.components() {
-            if let Component::Normal(name) = component {
-                let name = name.to_string_lossy().to_ascii_lowercase();
-                if let Some(suffix) = PROTECTED_SUFFIXES.iter().find(|s| name.ends_with(*s)) {
-                    return Err(Refusal::Protected {
-                        what: format!("{suffix} library"),
-                    });
-                }
-                if name == "keychains" {
-                    return Err(Refusal::Protected {
-                        what: "keychains".into(),
-                    });
-                }
+            if let Component::Normal(name) = component
+                && let Some(what) = protected_name(name)
+            {
+                return Err(Refusal::Protected { what });
             }
         }
         Ok(())
@@ -648,9 +925,9 @@ impl SafetyGuard {
         real.parent().is_none()
     }
 
-    /// Git rules: never `.git` itself, never tracked or un-ignored files, never a folder
-    /// that contains a repository (checked for folders the user picked by hand).
-    fn check_git(&self, real: &Path, is_dir: bool, origin: Origin) -> Result<(), Refusal> {
+    /// Git rules: never `.git` itself, never tracked or un-ignored files. Repositories nested
+    /// in a folder are found by the walk over its contents.
+    fn check_git(&self, real: &Path, is_dir: bool) -> Result<(), Refusal> {
         if real
             .components()
             .any(|c| matches!(c, Component::Normal(n) if same_component(n, std::ffi::OsStr::new(".git"))))
@@ -670,10 +947,6 @@ impl SafetyGuard {
                     detail: format!("not ignored by .gitignore in {}", repo.display()),
                 });
             }
-        } else if is_dir && origin == Origin::User && contains_repo(real) {
-            return Err(Refusal::Git {
-                detail: "contains a git repository".into(),
-            });
         }
         Ok(())
     }
@@ -734,6 +1007,15 @@ fn same_fingerprint(expected: &Fingerprint, now: &Fingerprint) -> bool {
     }
 }
 
+/// Whether a path holds the same files as when it was reviewed: as many, of the same total
+/// length, and none newer. Lengths are compared, not disk blocks, because a file system can
+/// change how it stores a file without the file changing.
+fn same_contents(expected: &Measure, now: &Measure) -> bool {
+    expected.files == now.files
+        && expected.apparent == now.apparent
+        && expected.newest_mtime == now.newest_mtime
+}
+
 /// Nearest ancestor (or the path itself) that holds a `.git` entry.
 fn find_repo_root(path: &Path) -> Option<PathBuf> {
     let mut current = Some(path);
@@ -744,32 +1026,4 @@ fn find_repo_root(path: &Path) -> Option<PathBuf> {
         current = dir.parent();
     }
     None
-}
-
-/// Whether a folder contains a git repository anywhere below it (stops at the first one).
-fn contains_repo(dir: &Path) -> bool {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let found = AtomicBool::new(false);
-    let mut builder = ignore::WalkBuilder::new(dir);
-    builder
-        .standard_filters(false)
-        .hidden(false)
-        .follow_links(false)
-        .same_file_system(true);
-    builder.build_parallel().run(|| {
-        Box::new(|entry| {
-            if found.load(Ordering::Relaxed) {
-                return ignore::WalkState::Quit;
-            }
-            match entry {
-                Ok(e) if e.file_name() == ".git" => {
-                    found.store(true, Ordering::Relaxed);
-                    ignore::WalkState::Quit
-                }
-                Ok(e) if e.file_name() == "node_modules" => ignore::WalkState::Skip,
-                _ => ignore::WalkState::Continue,
-            }
-        })
-    });
-    found.load(Ordering::Relaxed)
 }

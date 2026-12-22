@@ -13,10 +13,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ignore::{WalkBuilder, WalkState};
 use serde::{Deserialize, Serialize};
 
+use crate::inspect::{Inspection, inspect};
 use crate::providers::{ProviderOp, docker, simulators, trash_bin};
 use crate::rules::{Category, PathVars, Provider, Risk, Rule, glob};
-use crate::safety::{Origin, SafetyGuard};
-use crate::scan::{CancelToken, Fingerprint, measure};
+use crate::safety::{Origin, Refusal, SafetyGuard, check_contents};
+use crate::scan::{CancelToken, Fingerprint};
 use crate::{Error, Result};
 
 /// What cleaning an item does.
@@ -71,6 +72,21 @@ impl Item {
     }
 }
 
+/// Something a rule found but that holds DLLs, drivers or similar files. It is never offered
+/// for cleaning: the user has to verify those files by hand.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToVerify {
+    /// The file or folder.
+    pub path: PathBuf,
+    /// Its size in bytes (not part of any total).
+    pub size: u64,
+    /// How many files to verify it holds.
+    pub count: u64,
+    /// Up to three of their paths.
+    pub examples: Vec<String>,
+}
+
 /// Results of one rule.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,8 +102,10 @@ pub struct Finding {
     /// Items left out because they were modified too recently.
     pub skipped_recent: usize,
     /// Items left out because the safety guard refuses them (for example, inside a git
-    /// repository and not ignored).
+    /// repository and not ignored). Does not count [`Finding::to_verify`].
     pub skipped_protected: usize,
+    /// Items left out because they hold DLLs or drivers. Not part of `size`.
+    pub to_verify: Vec<ToVerify>,
 }
 
 /// Result of [`analyze`].
@@ -96,6 +114,11 @@ pub struct Finding {
 pub struct Analysis {
     /// One entry per rule that found something (or failed).
     pub findings: Vec<Finding>,
+    /// Items left out because they were modified too recently, each path once. Unlike the
+    /// numbers of each finding, this includes rules that found nothing else.
+    pub skipped_recent: usize,
+    /// Items left out because the safety guard refuses them, counted the same way.
+    pub skipped_protected: usize,
     /// Wall-clock duration in milliseconds.
     pub duration_ms: u64,
 }
@@ -195,29 +218,49 @@ where
     }
 
     // 2. Each rule turns into a finding.
-    let home_owner = home_owner(&options.vars);
+    // A temp folder set to the home folder (or a disk) would turn "old temporary files" into
+    // "everything": its rules are skipped then.
+    let mut vars = options.vars.clone();
+    if let (Some(guard), Some(temp)) = (&options.guard, options.vars.get("temp"))
+        && !guard.is_usable_temp(temp)
+    {
+        vars.unset("temp");
+    }
+    let vars = &vars;
+    let home_owner = home_owner(vars);
     let mut findings = Vec::new();
+    let (mut recent, mut protected) = (Vec::new(), Vec::new());
     for (index, rule) in rules.iter().enumerate() {
         cancel.check()?;
         if rule.dir_name.is_none() {
             report(&rule.name, done, 0);
         }
-        let mut protected = 0;
-        let finding = if rule.provider == Some(Provider::AppLeftovers) {
+        let result = if rule.provider == Some(Provider::AppLeftovers) {
             if !options.providers {
                 continue;
             }
-            let (items, skipped) = leftover_items(rule, options, cancel, &mut protected)?;
-            finding_from(rule, items, None, (skipped, protected))
+            Some((leftover_items(rule, options, cancel)?, None))
         } else if let Some(provider) = rule.provider {
             if !options.providers {
                 continue;
             }
-            match provider_items(rule, provider, cancel) {
-                Ok(Some(items)) => finding_from(rule, items, None, (0, 0)),
-                Ok(None) => None,
+            let found = if provider == Provider::Trash {
+                trash_items(rule, options, cancel)
+            } else {
+                provider_items(rule, provider, cancel).map(|items| {
+                    items.map(|items| {
+                        let found = Found {
+                            items,
+                            ..Found::default()
+                        };
+                        (found, None)
+                    })
+                })
+            };
+            match found {
+                Ok(result) => result,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(e) => finding_from(rule, Vec::new(), Some(e.to_string()), (0, 0)),
+                Err(e) => Some((Found::default(), Some(e.to_string()))),
             }
         } else {
             let candidates: Vec<PathBuf> = if rule.dir_name.is_some() {
@@ -227,82 +270,136 @@ where
                     .map(|(_, p)| p.clone())
                     .collect()
             } else {
-                expand_paths(rule, &options.vars, home_owner)
+                expand_paths(rule, vars, home_owner)
             };
-            let candidates = match &options.guard {
-                Some(guard) => {
-                    let before = candidates.len();
-                    let allowed: Vec<PathBuf> = candidates
-                        .into_iter()
-                        .filter(|p| guard.approve(p, None, Origin::Rule).is_ok())
-                        .collect();
-                    protected = before - allowed.len();
-                    allowed
-                }
-                None => candidates,
-            };
-            let (items, skipped) = measure_items(rule, candidates, options.now, cancel)?;
-            finding_from(rule, items, None, (skipped, protected))
+            Some((measure_items(rule, candidates, options, cancel)?, None))
         };
         if rule.dir_name.is_none() {
             done += 1;
         }
-        findings.extend(finding);
+        if let Some((found, error)) = result {
+            recent.extend_from_slice(&found.recent);
+            protected.extend_from_slice(&found.protected);
+            findings.push(finding_from(rule, found, error));
+        }
     }
 
     dedupe(&mut findings);
-    findings.retain(|f| !f.items.is_empty() || f.error.is_some());
+    findings.retain(|f| !f.items.is_empty() || f.error.is_some() || !f.to_verify.is_empty());
     report("Done", total, 0);
     Ok(Analysis {
         findings,
+        skipped_recent: count_outermost(recent),
+        skipped_protected: count_outermost(protected),
         duration_ms: started.elapsed().as_millis() as u64,
     })
 }
 
+/// Distinct paths, not counting those inside another one: several rules can match a folder.
+fn count_outermost(mut paths: Vec<PathBuf>) -> usize {
+    paths.sort();
+    paths.dedup_by(|next, kept| next.starts_with(kept));
+    paths.len()
+}
+
+/// What a rule found, sorted into what can be offered and what cannot.
+#[derive(Default)]
+struct Found {
+    items: Vec<Item>,
+    recent: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
+    to_verify: Vec<ToVerify>,
+}
+
 /// Leftovers of uninstalled apps, measured like rule paths, each with its own age limit.
-fn leftover_items(
-    rule: &Rule,
-    options: &AnalyzeOptions,
-    cancel: &CancelToken,
-    protected: &mut usize,
-) -> Result<(Vec<Item>, usize)> {
-    let mut items = Vec::new();
-    let mut skipped = 0;
+fn leftover_items(rule: &Rule, options: &AnalyzeOptions, cancel: &CancelToken) -> Result<Found> {
+    let mut all = Found::default();
     for leftover in crate::finders::leftovers::find() {
-        cancel.check()?;
-        if let Some(guard) = &options.guard
-            && guard.approve(&leftover.path, None, Origin::Rule).is_err()
-        {
-            *protected += 1;
-            continue;
-        }
         let aged = Rule {
             min_age_days: rule.min_age_days.max(leftover.min_age_days),
             ..rule.clone()
         };
-        let (found, recent) = measure_items(&aged, vec![leftover.path], options.now, cancel)?;
-        items.extend(found);
-        skipped += recent;
+        let found = measure_items(&aged, vec![leftover.path], options, cancel)?;
+        all.items.extend(found.items);
+        all.recent.extend(found.recent);
+        all.protected.extend(found.protected);
+        all.to_verify.extend(found.to_verify);
     }
-    Ok((items, skipped))
+    Ok(all)
 }
 
-fn finding_from(
+/// The trash as one item, or the reason it cannot be emptied.
+fn trash_items(
     rule: &Rule,
-    mut items: Vec<Item>,
-    error: Option<String>,
-    skipped: (usize, usize),
-) -> Option<Finding> {
-    items.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.label.cmp(&b.label)));
-    let size = items.iter().map(|i| i.size).sum();
-    Some(Finding {
+    options: &AnalyzeOptions,
+    cancel: &CancelToken,
+) -> Result<Option<(Found, Option<String>)>> {
+    let locations = match &options.guard {
+        Some(guard) => guard.config().trash.clone(),
+        None => trash_bin::locations(),
+    };
+    let Some(state) = trash_bin::analyze(&locations, cancel)? else {
+        return Ok(None);
+    };
+    if state.bytes == 0 && state.items == 0 {
+        return Ok(None);
+    }
+    let mut found = Found::default();
+    let mut error = None;
+    match state.refusal {
+        None => found.items.push(provider_item(
+            rule,
+            ProviderOp::EmptyTrash,
+            trash_label(state.items),
+            state.bytes,
+            state.items,
+            rule.risk,
+        )),
+        Some(Refusal::NeedsVerification { count, examples }) => found.to_verify.push(ToVerify {
+            path: locations.into_iter().next().unwrap_or_default(),
+            size: state.bytes,
+            count,
+            examples,
+        }),
+        Some(reason) => {
+            found.protected = locations.into_iter().take(1).collect();
+            error = Some(reason.to_string());
+        }
+    }
+    Ok(Some((found, error)))
+}
+
+/// `1 item`, `2 items`. The app translates labels by pattern (`IT_PATTERNS` in `it.ts`).
+fn counted(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn trash_label(items: u64) -> String {
+    format!("Empty the trash ({})", counted(items, "item", "items"))
+}
+
+fn simulators_label(devices: usize) -> String {
+    let one = "unavailable simulator";
+    counted(devices as u64, one, "unavailable simulators")
+}
+
+fn finding_from(rule: &Rule, mut found: Found, error: Option<String>) -> Finding {
+    found
+        .items
+        .sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.label.cmp(&b.label)));
+    found
+        .to_verify
+        .sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    let size = found.items.iter().map(|i| i.size).sum();
+    Finding {
         rule: rule.clone(),
-        items,
+        items: found.items,
         size,
         error,
-        skipped_recent: skipped.0,
-        skipped_protected: skipped.1,
-    })
+        skipped_recent: found.recent.len(),
+        skipped_protected: found.protected.len(),
+        to_verify: found.to_verify,
+    }
 }
 
 fn provider_item(
@@ -337,26 +434,14 @@ fn provider_items(
                 .map(|r| provider_item(rule, r.op, r.label, r.bytes, 0, r.risk.max(rule.risk)))
                 .collect()
         }),
-        Provider::Trash => trash_bin::analyze(cancel)?.and_then(|t| {
-            (t.bytes > 0 || t.items > 0).then(|| {
-                vec![provider_item(
-                    rule,
-                    ProviderOp::EmptyTrash,
-                    format!("Empty the trash ({} items)", t.items),
-                    t.bytes,
-                    t.items,
-                    rule.risk,
-                )]
-            })
-        }),
-        // Handled by `leftover_items`: its items are folders, not provider operations.
-        Provider::AppLeftovers => None,
+        // Handled by `trash_items` and `leftover_items`.
+        Provider::Trash | Provider::AppLeftovers => None,
         Provider::IosSimulators => simulators::analyze(cancel)?.and_then(|u| {
             (!u.devices.is_empty()).then(|| {
                 vec![provider_item(
                     rule,
                     ProviderOp::DeleteUnavailableSimulators,
-                    format!("{} unavailable simulators", u.devices.len()),
+                    simulators_label(u.devices.len()),
                     u.bytes,
                     0,
                     rule.risk,
@@ -436,31 +521,57 @@ fn expand_paths(rule: &Rule, vars: &PathVars, owner: Option<u32>) -> Vec<PathBuf
     out
 }
 
-/// Measures candidate paths and applies the rule's age limit.
+/// Measures candidate paths, applies the rule's age limit and leaves out what the guard would
+/// refuse. The contents are checked with what the measuring walk already saw.
 fn measure_items(
     rule: &Rule,
     candidates: Vec<PathBuf>,
-    now: i64,
+    options: &AnalyzeOptions,
     cancel: &CancelToken,
-) -> Result<(Vec<Item>, usize)> {
-    let cutoff = now - i64::from(rule.min_age_days) * 86_400;
-    let mut items = Vec::new();
-    let mut skipped = 0;
+) -> Result<Found> {
+    let cutoff = options.now - i64::from(rule.min_age_days) * 86_400;
+    let mut found = Found::default();
     for path in candidates {
         cancel.check()?;
-        let m = match measure(&path, cancel) {
-            Ok(m) => m,
+        if let Some(guard) = &options.guard
+            && guard.precheck(&path, Origin::Rule).is_err()
+        {
+            found.protected.push(path);
+            continue;
+        }
+        let Inspection {
+            measure: m,
+            contents,
+        } = match inspect(&path, cancel) {
+            Ok(inspection) => inspection,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(_) => continue, // vanished or unreadable: nothing to offer
         };
+        // Still in use: the rule does not apply yet, whatever is inside.
         if rule.min_age_days > 0 && m.newest_mtime.is_some_and(|t| t > cutoff) {
-            skipped += 1;
+            found.recent.push(path);
             continue;
         }
         if m.size == 0 && m.files == 0 {
             continue;
         }
-        items.push(Item {
+        match check_contents(&contents, Origin::Rule) {
+            Ok(()) => {}
+            Err(Refusal::NeedsVerification { count, examples }) => {
+                found.to_verify.push(ToVerify {
+                    path,
+                    size: m.size,
+                    count,
+                    examples,
+                });
+                continue;
+            }
+            Err(_) => {
+                found.protected.push(path);
+                continue;
+            }
+        }
+        found.items.push(Item {
             label: path.display().to_string(),
             action: Action::Delete {
                 path,
@@ -475,7 +586,7 @@ fn measure_items(
             category: rule.category,
         });
     }
-    Ok((items, skipped))
+    Ok(found)
 }
 
 /// Specificity used to decide which rule owns a path claimed by several.
@@ -499,16 +610,24 @@ fn rank(rule: &Rule) -> u8 {
 fn dedupe(findings: &mut [Finding]) {
     let mut order: Vec<usize> = (0..findings.len()).collect();
     order.sort_by_key(|i| rank(&findings[*i].rule));
+    let overlaps = |path: &Path, claimed: &[PathBuf]| {
+        claimed
+            .iter()
+            .any(|c| c.starts_with(path) || path.starts_with(c))
+    };
+    // A folder with DLLs is kept whole: no other rule may offer something inside it.
+    let kept_whole: HashSet<PathBuf> = findings
+        .iter()
+        .flat_map(|f| f.to_verify.iter().map(|v| v.path.clone()))
+        .collect();
     let mut claimed: Vec<PathBuf> = Vec::new();
+    let mut claimed_verify: Vec<PathBuf> = Vec::new();
     for index in order {
         let finding = &mut findings[index];
         finding.items.retain(|item| match item.path() {
             None => true,
             Some(path) => {
-                let overlaps = claimed
-                    .iter()
-                    .any(|c| c == path || c.starts_with(path) || path.starts_with(c));
-                !overlaps
+                !overlaps(path, &claimed) && !path.ancestors().any(|a| kept_whole.contains(a))
             }
         });
         claimed.extend(
@@ -518,6 +637,11 @@ fn dedupe(findings: &mut [Finding]) {
                 .filter_map(|i| i.path().map(Path::to_path_buf)),
         );
         finding.size = finding.items.iter().map(|i| i.size).sum();
+        // What has to be verified is reported once too, by the same rule order.
+        finding
+            .to_verify
+            .retain(|v| !overlaps(&v.path, &claimed_verify));
+        claimed_verify.extend(finding.to_verify.iter().map(|v| v.path.clone()));
     }
 }
 
@@ -560,6 +684,20 @@ fn search_prune_list(vars: &PathVars) -> HashSet<PathBuf> {
     prune
 }
 
+/// Whether a folder is an installed app, or the code inside one: a macOS bundle, or the
+/// `resources/app` of an Electron app. What looks like a project there is part of the app.
+fn is_installed_app(dir: &Path) -> bool {
+    let name = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let own = name(Some(dir));
+    own.ends_with(".app")
+        || (matches!(own.as_str(), "app" | "app.asar.unpacked")
+            && name(dir.parent()) == "resources")
+}
+
 /// Walks the project roots once and returns `(rule index, folder)` for every match.
 fn find_artifacts<F>(
     rules: &[Rule],
@@ -593,7 +731,7 @@ where
     let folders = Arc::new(AtomicU64::new(0));
 
     for root in &options.project_roots {
-        if !root.is_dir() {
+        if !root.is_dir() || root.ancestors().any(is_installed_app) {
             continue;
         }
         let mut builder = WalkBuilder::new(root);
@@ -617,7 +755,7 @@ where
                     return true;
                 }
                 let path = entry.path();
-                if prune.contains(path) {
+                if prune.contains(path) || is_installed_app(path) {
                     return false;
                 }
                 folders.fetch_add(1, Ordering::Relaxed);
@@ -717,6 +855,13 @@ mod tests {
     }
 
     #[test]
+    fn a_path_left_out_by_several_rules_counts_once() {
+        let paths = ["/c/pip/http", "/c/a", "/c/pip", "/c/a", "/c/pip-tools"];
+        assert_eq!(count_outermost(paths.map(PathBuf::from).to_vec()), 3);
+        assert_eq!(count_outermost(Vec::new()), 0);
+    }
+
+    #[test]
     fn leftovers_never_claim_what_another_rule_explains() {
         let rules = rule_set(
             r#"
@@ -755,22 +900,25 @@ mod tests {
             rule_id: rule.id.clone(),
             category: rule.category,
         };
+        let found = |items| Found {
+            items,
+            ..Found::default()
+        };
         // The leftover is listed first; the cache rule still keeps the path.
         let mut findings = vec![
             finding_from(
                 &rules[1],
-                vec![item(&rules[1], "/c/npm-cache"), item(&rules[1], "/c/Gone")],
+                found(vec![
+                    item(&rules[1], "/c/npm-cache"),
+                    item(&rules[1], "/c/Gone"),
+                ]),
                 None,
-                (0, 0),
-            )
-            .unwrap(),
+            ),
             finding_from(
                 &rules[0],
-                vec![item(&rules[0], "/c/npm-cache")],
+                found(vec![item(&rules[0], "/c/npm-cache")]),
                 None,
-                (0, 0),
-            )
-            .unwrap(),
+            ),
         ];
         dedupe(&mut findings);
         assert_eq!(findings[0].items.len(), 1);

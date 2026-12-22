@@ -1,22 +1,22 @@
 //! `spacerise large`, `spacerise old` and `spacerise duplicates`. They only report;
 //! use `spacerise remove <paths>` to clean what they find (previewed, to the trash).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Args;
+use serde::Serialize;
 use spacerise_core::analyze::now_secs;
-use spacerise_core::finders::duplicates::{DuplicateOptions, find_duplicates};
+use spacerise_core::finders::duplicates::{
+    DuplicateFile, DuplicateGroup, DuplicateOptions, DuplicateReport, find_duplicates,
+};
 use spacerise_core::finders::types::FileType;
 use spacerise_core::finders::{FoundFile, default_old_roots, find_large, find_old};
 use spacerise_core::scan::{CancelToken, ScanOptions, scan};
-use spacerise_core::size::parse_size;
 
-use crate::output::{StatusLine, count, date_time, format_bytes, short_path};
-
-fn absolute(path: &std::path::Path) -> Result<PathBuf> {
-    std::path::absolute(path).with_context(|| format!("invalid path {}", path.display()))
-}
+use super::verify::{is_to_verify, print_advice};
+use super::{folder, folders};
+use crate::output::{StatusLine, count, date_time, format_bytes, parse_size, plural, short_path};
 
 fn default_root() -> PathBuf {
     spacerise_core::paths::home_dir().unwrap_or_else(|| PathBuf::from("."))
@@ -60,6 +60,31 @@ pub struct DuplicatesArgs {
     pub min_size: String,
 }
 
+/// A file as found, plus whether it is a DLL or driver, which Spacerise never removes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Marked<'a, T> {
+    #[serde(flatten)]
+    file: &'a T,
+    to_verify: bool,
+}
+
+fn marked(files: &[FoundFile]) -> Vec<Marked<'_, FoundFile>> {
+    files
+        .iter()
+        .map(|file| Marked {
+            to_verify: is_to_verify(&file.path),
+            file,
+        })
+        .collect()
+}
+
+const MARK: &str = "  [to verify]";
+
+fn mark(path: &Path) -> &'static str {
+    if is_to_verify(path) { MARK } else { "" }
+}
+
 fn print_files(files: &[FoundFile], show_last_used: bool) {
     for file in files {
         let when = if show_last_used {
@@ -67,17 +92,18 @@ fn print_files(files: &[FoundFile], show_last_used: bool) {
         } else {
             file.mtime.map(date_time).unwrap_or_default()
         };
-        println!(
-            "  {:>9}  {:<20}  {}",
+        outln!(
+            "  {:>9}  {:<20}  {}{}",
             format_bytes(file.size),
             when.get(..10).unwrap_or(&when),
-            short_path(&file.path.display().to_string())
+            short_path(&file.path.display().to_string()),
+            mark(&file.path)
         );
     }
 }
 
 pub fn run_large(args: &LargeArgs, json: bool) -> Result<()> {
-    let root = absolute(&args.path.clone().unwrap_or_else(default_root))?;
+    let root = folder(&args.path.clone().unwrap_or_else(default_root))?;
     let min_size = parse_size(&args.min_size)?;
     let only = args
         .file_type
@@ -98,25 +124,30 @@ pub fn run_large(args: &LargeArgs, json: bool) -> Result<()> {
     status.clear();
     let files = find_large(&tree?, min_size, args.top, only);
     if json {
-        println!("{}", serde_json::to_string_pretty(&files)?);
+        outln!("{}", serde_json::to_string_pretty(&marked(&files))?);
         return Ok(());
     }
     if files.is_empty() {
-        println!(
+        outln!(
             "No files of {} or more in {}.",
             format_bytes(min_size),
-            root.display()
+            short_path(&root.display().to_string())
         );
         return Ok(());
     }
-    println!(
+    outln!(
         "Files of {} or more in {}:",
         format_bytes(min_size),
         short_path(&root.display().to_string())
     );
     print_files(&files, false);
-    println!();
-    println!("To remove some: spacerise remove <path>... (previewed, moved to the trash)");
+    outln!();
+    if files.iter().any(|f| !is_to_verify(&f.path)) {
+        outln!("To remove some: spacerise remove <path>... (previewed, moved to the trash)");
+    }
+    if files.iter().any(|f| is_to_verify(&f.path)) {
+        print_advice();
+    }
     Ok(())
 }
 
@@ -124,16 +155,13 @@ pub fn run_old(args: &OldArgs, json: bool) -> Result<()> {
     let roots: Vec<PathBuf> = if args.paths.is_empty() {
         default_old_roots()
     } else {
-        args.paths
-            .iter()
-            .map(|p| absolute(p))
-            .collect::<Result<_>>()?
+        folders(&args.paths)?
     };
     let min_size = parse_size(&args.min_size)?;
     let days = args.months.saturating_mul(30);
     let files = find_old(&roots, days, min_size, now_secs(), &CancelToken::new())?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&files)?);
+        outln!("{}", serde_json::to_string_pretty(&marked(&files))?);
         return Ok(());
     }
     let places = roots
@@ -142,24 +170,69 @@ pub fn run_old(args: &OldArgs, json: bool) -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
     if files.is_empty() {
-        println!("No files unused for {} months in {places}.", args.months);
+        outln!(
+            "No files unused for {} in {places}.",
+            plural(u64::from(args.months), "month", "months")
+        );
         return Ok(());
     }
-    let total: u64 = files.iter().map(|f| f.size).sum();
-    println!(
-        "{} files ({}) not used for {} months in {places}:",
-        count(files.len() as u64),
-        format_bytes(total),
-        args.months
+    let (to_verify, removable): (Vec<&FoundFile>, Vec<&FoundFile>) =
+        files.iter().partition(|f| is_to_verify(&f.path));
+    let extra = if to_verify.is_empty() {
+        String::new()
+    } else {
+        format!(" and {} to verify", count(to_verify.len() as u64))
+    };
+    outln!(
+        "{} ({}){extra} not used for {} in {places}:",
+        plural(removable.len() as u64, "file", "files"),
+        format_bytes(removable.iter().map(|f| f.size).sum()),
+        plural(u64::from(args.months), "month", "months")
     );
     print_files(&files, true);
-    println!();
-    println!("\"Last used\" is approximate: some systems do not record when files are opened.");
+    outln!();
+    outln!("\"Last used\" is approximate: some systems do not record when files are opened.");
+    if !to_verify.is_empty() {
+        print_advice();
+    }
     Ok(())
 }
 
+/// What removing copies could free: one copy always stays, and so does every DLL.
+fn removable_bytes(group: &DuplicateGroup) -> u64 {
+    let candidates = group
+        .files
+        .iter()
+        .filter(|f| !is_to_verify(&f.path))
+        .count();
+    let copies = candidates.min(group.files.len().saturating_sub(1));
+    copies as u64 * group.size
+}
+
+/// `duplicates --json`: the report, with DLLs marked and what can really be freed.
+fn duplicates_json(report: &DuplicateReport) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(report)?;
+    let mut total = 0;
+    for (i, group) in report.groups.iter().enumerate() {
+        let files: Vec<Marked<'_, DuplicateFile>> = group
+            .files
+            .iter()
+            .map(|file| Marked {
+                to_verify: is_to_verify(&file.path),
+                file,
+            })
+            .collect();
+        let removable = removable_bytes(group);
+        total += removable;
+        value["groups"][i]["files"] = serde_json::to_value(files)?;
+        value["groups"][i]["removable"] = removable.into();
+    }
+    value["removable"] = total.into();
+    Ok(value)
+}
+
 pub fn run_duplicates(args: &DuplicatesArgs, json: bool) -> Result<()> {
-    let root = absolute(&args.path)?;
+    let root = folder(&args.path)?;
     let options = DuplicateOptions {
         root: root.clone(),
         min_size: parse_size(&args.min_size)?,
@@ -181,37 +254,47 @@ pub fn run_duplicates(args: &DuplicatesArgs, json: bool) -> Result<()> {
     status.clear();
     let report = report?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&duplicates_json(&report)?)?
+        );
         return Ok(());
     }
     if report.groups.is_empty() {
-        println!(
-            "No duplicates found among {} files.",
-            count(report.files_considered)
+        outln!(
+            "No duplicates found among {}.",
+            plural(report.files_considered, "file", "files")
         );
         return Ok(());
     }
     for group in &report.groups {
-        println!(
-            "{} × {}  ({} wasted)  blake3:{}",
+        outln!(
+            "{} × {}  ({} could be freed)  blake3:{}",
             group.files.len(),
             format_bytes(group.size),
-            format_bytes(group.wasted),
+            format_bytes(removable_bytes(group)),
             group.hash
         );
+        // A DLL stays anyway, so the group already keeps a copy.
+        let has_dll = group.files.iter().any(|f| is_to_verify(&f.path));
         for (i, file) in group.files.iter().enumerate() {
-            let tag = if i == 0 { "keep?" } else { "     " };
-            println!(
-                "    {tag}  {}",
-                short_path(&file.path.display().to_string())
+            let tag = if i == 0 && !has_dll { "keep?" } else { "     " };
+            outln!(
+                "    {tag}  {}{}",
+                short_path(&file.path.display().to_string()),
+                mark(&file.path)
             );
         }
     }
-    println!();
-    println!(
-        "{} groups, {} could be freed. The oldest copy is suggested to keep.",
-        count(report.groups.len() as u64),
-        format_bytes(report.wasted)
+    outln!();
+    outln!(
+        "{}, {} could be freed. The oldest copy is suggested to keep.",
+        plural(report.groups.len() as u64, "group", "groups"),
+        format_bytes(report.groups.iter().map(removable_bytes).sum())
     );
+    let mut files = report.groups.iter().flat_map(|g| &g.files);
+    if files.any(|f| is_to_verify(&f.path)) {
+        print_advice();
+    }
     Ok(())
 }

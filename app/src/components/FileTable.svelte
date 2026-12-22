@@ -3,9 +3,11 @@
   // Selectable list of files with size, date and "show in file manager".
   import type { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
-  import * as api from "../lib/api";
+  import type * as api from "../lib/api";
   import { formatBytes, formatDate, shortPath } from "../lib/format";
-  import { revealLabel, ui } from "../lib/app.svelte";
+  import { revealLabel, showInFileManager, ui } from "../lib/app.svelte";
+  import { needsVerify } from "../lib/verify";
+  import VerifyBadge from "./VerifyBadge.svelte";
 
   let {
     files,
@@ -19,11 +21,13 @@
     dateLabel: string;
   } = $props();
 
-  const allSelected = $derived(files.length > 0 && files.every((f) => selected.has(f.path)));
+  // DLL files are listed but can never be selected.
+  const selectable = $derived(files.filter((f) => !needsVerify(f.path)));
+  const allSelected = $derived(selectable.length > 0 && selectable.every((f) => selected.has(f.path)));
 
   function toggleAll() {
-    if (allSelected) files.forEach((f) => selected.delete(f.path));
-    else files.forEach((f) => selected.add(f.path));
+    if (allSelected) selectable.forEach((f) => selected.delete(f.path));
+    else selectable.forEach((f) => selected.add(f.path));
   }
 
   function toggle(path: string) {
@@ -34,7 +38,7 @@
 
 <div class="card table">
   <div class="head">
-    <input type="checkbox" checked={allSelected} onchange={toggleAll} aria-label={t("Select all files")} />
+    <input type="checkbox" checked={allSelected} disabled={selectable.length === 0} onchange={toggleAll} aria-label={t("Select all files")} />
     <span>{t("File")}</span>
     <span class="num">{t("Size")}</span>
     <span class="num">{dateLabel}</span>
@@ -43,11 +47,19 @@
   <ul>
     {#each files as file (file.path)}
       <li>
-        <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
-        <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
+        {#if needsVerify(file.path)}
+          <span></span>
+          <span class="verify">
+            <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
+            <VerifyBadge />
+          </span>
+        {:else}
+          <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
+          <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
+        {/if}
         <span class="num strong">{formatBytes(file.size)}</span>
         <span class="num muted">{formatDate(dateOf(file))}</span>
-        <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => api.revealPath(file.path)}>
+        <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => showInFileManager(file.path)}>
           <Icon name="reveal" size={14} />
         </button>
       </li>
@@ -91,6 +103,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .verify {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  @media (max-width: 900px) {
+    .verify {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+
+    /* Little room: show the whole path on more lines instead of cutting off the name. */
+    .path {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   .num {

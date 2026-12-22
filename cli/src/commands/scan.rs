@@ -14,7 +14,8 @@ use spacerise_core::settings::Settings;
 use spacerise_core::snapshot::{self, Change, Changes};
 
 use crate::output::{
-    StatusLine, bar, count, date_time, format_bytes, middle_ellipsis, percent, short_path,
+    StatusLine, bar, count, date_time, format_bytes, middle_ellipsis, percent, plural, safe,
+    short_path,
 };
 
 #[derive(Debug, Args)]
@@ -169,7 +170,7 @@ pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
             changes,
             matches,
         };
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        outln!("{}", serde_json::to_string_pretty(&report)?);
     } else if let Some(matches) = matches {
         print_matches(&tree, &matches);
     } else {
@@ -189,10 +190,10 @@ fn unix_now() -> i64 {
 
 fn print_matches(tree: &ScanTree, matches: &Matches) {
     if matches.total == 0 {
-        println!(
+        outln!(
             "Nothing named like {:?} in {}.",
             matches.query,
-            tree.root_path().display()
+            safe(&tree.root_path().display().to_string())
         );
         return;
     }
@@ -202,20 +203,20 @@ fn print_matches(tree: &ScanTree, matches: &Matches) {
         if m.view.kind == spacerise_core::scan::NodeKind::Dir {
             path.push(std::path::MAIN_SEPARATOR);
         }
-        println!("{:>9}  {path}", format_bytes(m.view.size));
+        outln!("{:>9}  {path}", format_bytes(m.view.size));
     }
-    println!();
+    outln!();
     if matches.total > matches.entries.len() {
-        println!(
+        outln!(
             "{} matches; the {} largest are listed ({}). Use --top to see more.",
             count(matches.total as u64),
             matches.entries.len(),
             format_bytes(total)
         );
     } else {
-        println!(
-            "{} matches, {} in total.",
-            count(matches.total as u64),
+        outln!(
+            "{}, {} in total.",
+            plural(matches.total as u64, "match", "matches"),
             format_bytes(total)
         );
     }
@@ -228,7 +229,7 @@ fn signed_bytes(delta: i64) -> String {
 
 fn print_changes(changes: &Changes) {
     let delta = i128::from(changes.after) - i128::from(changes.before);
-    println!();
+    outln!();
     let total = if delta.unsigned_abs() < 1 << 20 {
         "about the same size".to_string()
     } else {
@@ -239,24 +240,24 @@ fn print_changes(changes: &Changes) {
             format_bytes(changes.after)
         )
     };
-    println!("Since the scan of {}: {total}", date_time(changes.since));
+    outln!("Since the scan of {}: {total}", date_time(changes.since));
     let line = |c: &Change| {
-        println!(
+        outln!(
             "  {:>10}  {}",
             signed_bytes(c.delta()),
             short_path(&c.path.display().to_string())
         );
     };
     if !changes.grew.is_empty() {
-        println!("Grew:");
+        outln!("Grew:");
         changes.grew.iter().take(8).for_each(line);
     }
     if !changes.shrank.is_empty() {
-        println!("Shrank:");
+        outln!("Shrank:");
         changes.shrank.iter().take(8).for_each(line);
     }
     if changes.grew.is_empty() && changes.shrank.is_empty() {
-        println!("  No folder changed by much.");
+        outln!("  No folder changed by much.");
     }
 }
 
@@ -314,37 +315,37 @@ fn unreachable_view(id: NodeId) -> NodeView {
 fn print_human(tree: &ScanTree, args: &ScanArgs) {
     let Some(root) = tree.root() else { return };
     let stats = tree.stats();
-    println!(
-        "{}  {}  ({} files, {} folders, {:.1}s)",
-        tree.root_path().display(),
+    outln!(
+        "{}  {}  ({}, {}, {:.1}s)",
+        safe(&tree.root_path().display().to_string()),
         format_bytes(root.size()),
-        count(stats.files),
-        count(stats.dirs),
+        plural(stats.files, "file", "files"),
+        plural(stats.dirs, "folder", "folders"),
         stats.duration_ms as f64 / 1000.0
     );
-    println!();
+    outln!();
     print_children(tree, NodeId::ROOT, root.size(), args.depth, args.top, 1);
 
     if args.types {
-        println!();
-        println!("By type:");
+        outln!();
+        outln!("By type:");
         for t in type_summary(tree, NodeId::ROOT) {
-            println!(
-                "  {:>9}  {}  {}  {:<12} ({} files)",
+            outln!(
+                "  {:>9}  {}  {}  {:<12} ({})",
                 format_bytes(t.size),
                 percent(t.size, root.size()),
                 bar(t.size, root.size()),
                 t.file_type.label(),
-                count(t.files)
+                plural(t.files, "file", "files")
             );
         }
     }
 
     if stats.cloud_only > 0 {
-        println!();
-        println!(
-            "{} cloud-only items were not downloaded and take no space on this disk.",
-            count(stats.cloud_only)
+        outln!();
+        outln!(
+            "Not downloaded, so taking no space on this disk: {}.",
+            plural(stats.cloud_only, "cloud-only item", "cloud-only items")
         );
     }
     if stats.errors > 0 {
@@ -353,14 +354,14 @@ fn print_human(tree: &ScanTree, args: &ScanArgs) {
             .iter()
             .filter(|i| i.kind == IssueKind::PermissionDenied)
             .count();
-        println!();
-        println!(
-            "{} entries could not be read ({} permission denied). Their size is not included.",
-            count(stats.errors),
+        outln!();
+        outln!(
+            "Could not read {} ({} permission denied). Their size is not included.",
+            plural(stats.errors, "entry", "entries"),
             count(denied as u64)
         );
         if denied > 0 && cfg!(target_os = "macos") {
-            println!(
+            outln!(
                 "Tip: give your terminal Full Disk Access in System Settings › Privacy & Security."
             );
         }
@@ -377,7 +378,7 @@ fn print_children(tree: &ScanTree, id: NodeId, total: u64, depth: usize, top: us
         let Some(node) = tree.get(*child) else {
             continue;
         };
-        let mut name = tree.name(*child).to_string_lossy().into_owned();
+        let mut name = safe(&tree.name(*child).to_string_lossy()).into_owned();
         if node.is_dir() {
             name.push(std::path::MAIN_SEPARATOR);
         }
@@ -399,7 +400,7 @@ fn print_children(tree: &ScanTree, id: NodeId, total: u64, depth: usize, top: us
         } else {
             format!("  [{}]", notes.join(", "))
         };
-        println!(
+        outln!(
             "{indent}{:>9}  {}  {}  {name}{notes}",
             format_bytes(node.size()),
             percent(node.size(), total),
@@ -415,10 +416,10 @@ fn print_children(tree: &ScanTree, id: NodeId, total: u64, depth: usize, top: us
             .filter_map(|c| tree.get(*c))
             .map(|n| n.size())
             .sum();
-        println!(
-            "{indent}{:>9}  … and {} more entries",
+        outln!(
+            "{indent}{:>9}  … and {}",
             format_bytes(rest),
-            count((ids.len() - top) as u64)
+            plural((ids.len() - top) as u64, "more entry", "more entries")
         );
     }
 }

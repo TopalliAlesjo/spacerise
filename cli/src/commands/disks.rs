@@ -3,21 +3,26 @@
 use anyhow::Result;
 use spacerise_core::disks::list_disks;
 
-use crate::output::{bar, format_bytes, percent};
+use crate::output::{bar, format_bytes, percent, safe};
 
 pub fn run(json: bool) -> Result<()> {
     let disks = list_disks();
     if json {
-        println!("{}", serde_json::to_string_pretty(&disks)?);
+        outln!("{}", serde_json::to_string_pretty(&disks)?);
         return Ok(());
     }
     if disks.is_empty() {
-        println!("No disks found.");
+        outln!("No disks found.");
         return Ok(());
     }
-    println!(
+    outln!(
         "{:<28} {:<8} {:>9} {:>9} {:>9} {:>7}",
-        "DISK", "FS", "SIZE", "USED", "FREE", "USED%"
+        "DISK",
+        "FS",
+        "SIZE",
+        "USED",
+        "FREE",
+        "USED%"
     );
     for disk in disks {
         let label = if disk.label == disk.mount_point.display().to_string() {
@@ -25,7 +30,7 @@ pub fn run(json: bool) -> Result<()> {
         } else {
             format!("{} ({})", disk.mount_point.display(), disk.label)
         };
-        println!(
+        outln!(
             "{:<28} {:<8} {:>9} {:>9} {:>9} {:>7}  {}",
             truncate(&label, 28),
             truncate(&disk.file_system, 8),
@@ -40,6 +45,7 @@ pub fn run(json: bool) -> Result<()> {
 }
 
 fn truncate(text: &str, width: usize) -> String {
+    let text = safe(text);
     if text.chars().count() <= width {
         text.to_string()
     } else {

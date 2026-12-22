@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use spacerise_core::analyze::{Action, Item};
 use spacerise_core::clean::journal::Journal;
-use spacerise_core::clean::{CleanOptions, CleanPlan, Mode, Outcome, execute};
+use spacerise_core::clean::{CleanOptions, CleanPlan, Mode, Outcome, execute, items_for_paths};
+use spacerise_core::inspect::Contents;
 use spacerise_core::providers::ProviderOp;
 use spacerise_core::rules::{Category, Risk};
-use spacerise_core::safety::{GuardConfig, Origin, Refusal, SafetyGuard};
+use spacerise_core::safety::{GuardConfig, Origin, Refusal, SafetyGuard, check_contents};
 use spacerise_core::scan::{CancelToken, fingerprint};
 
 fn write(path: &Path, bytes: usize) {
@@ -62,6 +63,7 @@ impl World {
             secrets: vec![home.join(".ssh")],
             app_data: vec![home.join("Library")],
             user_protected: vec![home.join("Desktop/projects/important")],
+            trash: vec![root.join("trash")],
         };
         World {
             guard: SafetyGuard::new(config),
@@ -681,4 +683,822 @@ mod force {
         assert_eq!(report.cleaned, 0, "{:?}", report.results);
         assert!(tracked.exists());
     }
+}
+
+fn risky_item(path: &Path, risk: Risk) -> Item {
+    Item { risk, ..item(path) }
+}
+
+fn needs_verification(result: Result<(), Refusal>) -> (u64, Vec<String>) {
+    match result {
+        Err(Refusal::NeedsVerification { count, examples }) => (count, examples),
+        other => panic!("expected NeedsVerification, got {other:?}"),
+    }
+}
+
+/// DLLs and drivers are never cleaned: the user verifies them by hand.
+mod dlls {
+    use super::*;
+
+    #[test]
+    fn a_single_file_is_refused_whatever_the_case_or_origin() {
+        let w = World::new();
+        for name in ["a.dll", "B.DLL", "c.Ocx", "d.sys", "e.DRV", "f.cpl"] {
+            for path in [
+                w.home.join("Desktop").join(name),
+                w.home.join("Library/Caches").join(name),
+                w.root.join("tmp").join(name),
+            ] {
+                write(&path, 10);
+                let (count, examples) = needs_verification(w.approve(&path, Origin::Rule));
+                assert_eq!(count, 1);
+                assert_eq!(examples.len(), 1);
+                assert_eq!(Path::new(&examples[0]), path);
+            }
+            let by_hand = w.home.join("Desktop").join(name);
+            needs_verification(w.approve(&by_hand, Origin::User));
+        }
+        // Unix libraries follow the usual rules.
+        let dylib = w.home.join("Desktop/libx.dylib");
+        write(&dylib, 10);
+        assert_eq!(w.approve(&dylib, Origin::User), Ok(()));
+    }
+
+    #[test]
+    fn a_folder_with_one_at_any_depth_is_refused_whole() {
+        let w = World::new();
+        let folder = w.home.join("Desktop/app/node_modules");
+        write(&folder.join("a/b/c/d/e/f/Native.DLL"), 10);
+        for i in 0..4 {
+            write(&folder.join(format!("pkg/driver{i}.sys")), 10);
+        }
+        write(&folder.join("pkg/index.js"), 10);
+        let (count, examples) = needs_verification(w.approve(&folder, Origin::Rule));
+        assert_eq!(count, 5);
+        assert_eq!(examples.len(), 3);
+        assert!(examples[0].ends_with("Native.DLL"), "{examples:?}");
+        // What does not hold one can still go.
+        assert_eq!(
+            w.approve(&folder.join("pkg/index.js"), Origin::User),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn force_and_permanent_mode_never_reach_them() {
+        let w = World::new();
+        let folder = w.home.join("Desktop/tool");
+        write(&folder.join("bin/x.dll"), 10);
+        let single = w.home.join("Desktop/y.dll");
+        write(&single, 10);
+        // One that is also softly protected: Force must not get it through either.
+        let repo = w.home.join("Desktop/work");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(&repo.join("z.dll"), 10);
+        let items = vec![item(&folder), item(&single), item(&repo.join("z.dll"))];
+        let mut plan = CleanPlan::build(items, Origin::User, &w.guard);
+        assert!(plan.is_empty());
+        assert_eq!(plan.refused().len(), 3);
+        for refused in plan.refused() {
+            assert!(!refused.overridable, "{refused:?}");
+            assert_eq!(refused.verify.as_ref().unwrap().count, 1);
+        }
+        assert_eq!(plan.force(&w.guard), 0);
+        assert!(plan.is_empty());
+        execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert!(folder.join("bin/x.dll").exists());
+        assert!(single.exists());
+        assert!(repo.join("z.dll").exists());
+    }
+
+    #[test]
+    fn one_added_after_the_preview_blocks_the_clean() {
+        let w = World::new();
+        // A rule item marked Safe: its contents may change, but not gain a DLL.
+        let folder = w.home.join("Library/Caches/app");
+        write(&folder.join("sub/data"), 10);
+        for (origin, force) in [(Origin::Rule, false), (Origin::User, true)] {
+            let mut plan = CleanPlan::build(vec![item(&folder)], origin, &w.guard);
+            if force {
+                assert_eq!(plan.force(&w.guard), 1);
+            }
+            assert_eq!(plan.entries().len(), 1);
+            let dll = folder.join("sub/late.dll");
+            write(&dll, 10);
+            let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+            assert_eq!(report.cleaned, 0);
+            let Outcome::Skipped { reason } = &report.results[0].outcome else {
+                panic!("{:?}", report.results);
+            };
+            assert!(reason.contains("DLL"), "{reason}");
+            assert!(folder.join("sub/data").exists());
+            fs::remove_file(dll).unwrap();
+        }
+    }
+
+    #[test]
+    fn json_tells_what_to_verify() {
+        let w = World::new();
+        let dll = w.home.join("Desktop/y.dll");
+        write(&dll, 10);
+        let secret = w.home.join(".ssh/id");
+        write(&secret, 10);
+        let plan = CleanPlan::build(vec![item(&dll), item(&secret)], Origin::User, &w.guard);
+        let json = serde_json::to_value(plan.summary()).unwrap();
+        let refused = json["refused"].as_array().unwrap();
+        let of = |path: &Path| {
+            refused
+                .iter()
+                .find(|r| r["label"] == path.display().to_string())
+                .unwrap()
+        };
+        assert_eq!(of(&dll)["verify"]["count"], 1);
+        let example = of(&dll)["verify"]["examples"][0].as_str().unwrap();
+        assert_eq!(Path::new(example), dll);
+        assert_eq!(of(&dll)["reason"]["kind"], "needsVerification");
+        assert!(of(&secret)["verify"].is_null());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_named_like_one_is_only_a_link() {
+        let w = World::new();
+        let folder = w.home.join("Desktop/links");
+        write(&folder.join("a.txt"), 10);
+        std::os::unix::fs::symlink("/nowhere", folder.join("x.dll")).unwrap();
+        assert_eq!(w.approve(&folder, Origin::User), Ok(()));
+    }
+}
+
+#[cfg(not(windows))]
+mod trash {
+    use super::*;
+
+    fn empty_trash() -> Item {
+        Item {
+            label: "Empty the trash".into(),
+            action: Action::Provider {
+                op: ProviderOp::EmptyTrash,
+            },
+            size: 1,
+            files: 1,
+            newest_mtime: None,
+            risk: Risk::Review,
+            permanent: true,
+            rule_id: "common.trash".into(),
+            category: Category::Trash,
+        }
+    }
+
+    #[test]
+    fn a_trash_with_a_dll_is_not_emptied() {
+        let w = World::new();
+        let dll = w.root.join("trash/old/deep/X.DLL");
+        write(&dll, 10);
+        let mut plan = CleanPlan::build(vec![empty_trash()], Origin::Rule, &w.guard);
+        assert!(plan.is_empty());
+        assert_eq!(plan.refused()[0].verify.as_ref().unwrap().count, 1);
+        assert_eq!(plan.force(&w.guard), 0);
+        assert_eq!(plan.refused().len(), 1);
+        assert!(dll.exists());
+    }
+
+    #[test]
+    fn a_dll_trashed_after_the_preview_stops_the_emptying() {
+        let w = World::new();
+        write(&w.root.join("trash/a.txt"), 10);
+        let plan = CleanPlan::build(vec![empty_trash()], Origin::Rule, &w.guard);
+        assert_eq!(plan.entries().len(), 1);
+        write(&w.root.join("trash/b.sys"), 10);
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.skipped, 1, "{:?}", report.results);
+        assert!(w.root.join("trash/a.txt").exists());
+        assert!(w.root.join("trash/b.sys").exists());
+    }
+
+    #[test]
+    fn the_trash_is_emptied_before_anything_else() {
+        let w = World::new();
+        write(&w.root.join("trash/a.txt"), 10);
+        let big = w.home.join("Library/Caches/big");
+        write(&big, 500_000);
+        let plan = CleanPlan::build(vec![item(&big), empty_trash()], Origin::Rule, &w.guard);
+        assert_eq!(plan.entries()[0].path(), Some(big.as_path()));
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.cleaned, 2, "{:?}", report.results);
+        assert_eq!(report.results[0].rule_id, "common.trash");
+        assert!(!w.root.join("trash/a.txt").exists());
+        assert!(w.root.join("trash").exists());
+    }
+}
+
+/// The app shows refusals in Italian: the messages the guard really produces are translated
+/// here like `tb` in `app/src/lib/i18n.svelte.ts` does, with the texts of `i18n/it.ts`.
+mod italian {
+    use super::*;
+    use regex::{Captures, Regex};
+
+    struct Italian {
+        exact: Vec<(String, String)>,
+        patterns: Vec<(Regex, String)>,
+    }
+
+    impl Italian {
+        /// `None` when the core crate is built on its own, without the app.
+        fn load() -> Option<Italian> {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/lib/i18n/it.ts");
+            let source = fs::read_to_string(file).ok()?.replace("\r\n", "\n");
+            let text = r#""((?:[^"\\]|\\.)*)""#;
+            let entry = Regex::new(&format!(r"(?m)^  (?:{text}|(\w+)):\s+{text},$")).unwrap();
+            let pattern = Regex::new(&format!(r"(?m)^  \[/(.+)/, {text}\],$")).unwrap();
+            let exact = entry
+                .captures_iter(&source)
+                .map(|c| {
+                    let key = c.get(1).or(c.get(2)).unwrap().as_str();
+                    (key.to_string(), c[3].to_string())
+                })
+                .collect();
+            let patterns = pattern
+                .captures_iter(&source)
+                .map(|c| (Regex::new(&c[1]).unwrap(), c[2].to_string()))
+                .collect();
+            Some(Italian { exact, patterns })
+        }
+
+        /// The translation, or `None` when there is none.
+        fn translate(&self, text: &str) -> Option<String> {
+            if let Some((_, italian)) = self.exact.iter().find(|(english, _)| english == text) {
+                return Some(italian.clone());
+            }
+            let (pattern, italian) = self.patterns.iter().find(|(p, _)| p.is_match(text))?;
+            let groups = pattern.captures(text)?;
+            let part = Regex::new(r"\$(\d)").unwrap();
+            let fill = |c: &Captures| {
+                let group = &groups[c[1].parse::<usize>().unwrap()];
+                self.translate(group).unwrap_or_else(|| group.to_string())
+            };
+            Some(part.replace_all(italian, fill).into_owned())
+        }
+    }
+
+    /// Fails to compile when a reason is added: produce its message in `messages` too.
+    fn kind(refusal: &Refusal) -> usize {
+        match refusal {
+            Refusal::InvalidPath => 0,
+            Refusal::Missing => 1,
+            Refusal::Protected { .. } => 2,
+            Refusal::KeyFolder => 3,
+            Refusal::OtherUser => 4,
+            Refusal::AppData => 5,
+            Refusal::OutsideHome => 6,
+            Refusal::Git { .. } => 7,
+            Refusal::NeedsVerification { .. } => 8,
+            Refusal::MountPoint => 9,
+            Refusal::Unreadable { .. } => 10,
+            Refusal::CloudOnly => 11,
+            Refusal::Changed => 12,
+            Refusal::UserProtected { .. } => 13,
+            Refusal::ContainsMount { .. } => 14,
+        }
+    }
+    const KINDS: usize = 15;
+
+    /// Every reason, with the details the guard gives it.
+    fn refusals(w: &World) -> Vec<Refusal> {
+        let home = |path: &str| w.home.join(path);
+        for file in [
+            ".ssh/id",
+            "Library/x",
+            "Desktop/Old.photoslibrary/db",
+            "Desktop/Keychains/k",
+            "Desktop/nested/a (1)/Old.photoslibrary/db",
+            "Desktop/nested-keys/Keychains/k",
+            "Desktop/projects/important/a",
+            "Desktop/repo/.git/HEAD",
+            "Desktop/repo/work.txt",
+            "Desktop/outer/repo/.git/HEAD",
+            "Desktop/one.dll",
+            "Desktop/two/a.dll",
+            "Desktop/two/b.sys",
+            "Desktop/draft",
+        ] {
+            write(&home(file), 10);
+        }
+        write(&w.root.join("sys/kernel"), 10);
+        write(&w.root.join("home/other/file"), 10);
+        write(&w.root.join("elsewhere/file"), 10);
+        let user = |path: PathBuf| w.approve(&path, Origin::User).unwrap_err();
+        let inside = |contents: Contents| check_contents(&contents, Origin::Rule).unwrap_err();
+        let before = fingerprint(&home("Desktop/draft")).unwrap();
+        write(&home("Desktop/draft"), 99);
+        vec![
+            user(PathBuf::from("relative")),
+            user(home("Desktop/missing")),
+            user(w.root.join("sys/kernel")),
+            user(home(".ssh/id")),
+            user(home("Desktop/Old.photoslibrary")),
+            user(home("Desktop/Keychains")),
+            user(home("Desktop/nested")),
+            user(home("Desktop/nested-keys")),
+            user(home("Desktop")),
+            user(w.root.join("home/other/file")),
+            user(home("Library/x")),
+            w.approve(&w.root.join("elsewhere/file"), Origin::Rule)
+                .unwrap_err(),
+            user(home("Desktop/repo")),
+            user(home("Desktop/repo/.git")),
+            user(home("Desktop/repo/work.txt")),
+            user(home("Desktop/outer")),
+            user(home("Desktop/one.dll")),
+            user(home("Desktop/two")),
+            inside(Contents {
+                mount: Some("/x".into()),
+                ..Contents::default()
+            }),
+            inside(Contents {
+                unreadable: Some("/x/my library".into()),
+                ..Contents::default()
+            }),
+            inside(Contents {
+                cloud_only: Some("/x".into()),
+                ..Contents::default()
+            }),
+            w.guard
+                .approve(&home("Desktop/draft"), Some(&before), Origin::User)
+                .unwrap_err(),
+            user(home("Desktop/projects/important/a")),
+            // Given for a disk itself, which a test cannot mount.
+            Refusal::MountPoint,
+        ]
+    }
+
+    #[test]
+    fn every_refusal_has_an_italian_translation() {
+        let Some(italian) = Italian::load() else {
+            return;
+        };
+        let w = World::new();
+        let refusals = refusals(&w);
+        let mut kinds: Vec<usize> = refusals.iter().map(kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds, (0..KINDS).collect::<Vec<_>>(), "a reason is missing");
+        for refusal in &refusals {
+            let message = refusal.to_string();
+            let translated = italian.translate(&message);
+            assert!(translated.is_some(), "no Italian for {message:?}");
+            // The details inside a message are texts of their own.
+            let detail = match refusal {
+                Refusal::Protected { what } => what,
+                Refusal::Git { detail } => detail,
+                _ => continue,
+            };
+            assert!(
+                italian.translate(detail).is_some(),
+                "no Italian for the detail {detail:?}"
+            );
+        }
+        // Details inside details, and paths left as they are.
+        for (english, expected) in [
+            (
+                "protected: contains .photoslibrary library (/a (1)/x.photoslibrary)",
+                "protetto: contiene: libreria .photoslibrary (/a (1)/x.photoslibrary)",
+            ),
+            (
+                "protected: contains keychains (/a/Keychains)",
+                "protetto: contiene: portachiavi (/a/Keychains)",
+            ),
+            (
+                "cannot be read, so it cannot be checked: /x/my library",
+                "non è leggibile, quindi non si può controllare: /x/my library",
+            ),
+            ("Empty the trash (1 item)", "Svuota il Cestino (1 elemento)"),
+            (
+                "Empty the trash (2 items)",
+                "Svuota il Cestino (2 elementi)",
+            ),
+        ] {
+            assert_eq!(italian.translate(english).as_deref(), Some(expected));
+        }
+    }
+}
+
+mod contents {
+    use super::*;
+
+    #[test]
+    fn nested_libraries_and_keychains_are_refused_for_good() {
+        let w = World::new();
+        for inside in [
+            "Old.photoslibrary/db",
+            "x/login.KEYCHAIN-DB",
+            "x/Keychains/k",
+        ] {
+            let folder = w.home.join("Desktop/backup");
+            write(&folder.join(inside), 10);
+            for origin in [Origin::User, Origin::Rule] {
+                let refusal = w
+                    .guard
+                    .approve_with(&folder, None, origin, true)
+                    .unwrap_err();
+                assert!(matches!(refusal, Refusal::Protected { .. }), "{inside}");
+            }
+            fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn mounts_and_cloud_files_inside_are_refused() {
+        // Neither can be created in a test: check the decision on what the walk reports.
+        let inside = || Some(PathBuf::from("/x"));
+        let mount = Contents {
+            mount: inside(),
+            ..Contents::default()
+        };
+        assert_eq!(
+            check_contents(&mount, Origin::Rule),
+            Err(Refusal::ContainsMount {
+                folder: "/x".into()
+            })
+        );
+        let cloud = Contents {
+            cloud_only: inside(),
+            ..Contents::default()
+        };
+        let refusal = check_contents(&cloud, Origin::Rule).unwrap_err();
+        assert_eq!(refusal, Refusal::CloudOnly);
+        assert!(refusal.overridable());
+        let refusal = check_contents(&mount, Origin::Rule).unwrap_err();
+        assert!(!refusal.overridable());
+        assert!(refusal.to_string().contains("mounted inside"));
+    }
+
+    #[test]
+    fn a_repository_inside_an_ignored_folder_is_refused_when_picked_by_hand() {
+        let w = World::new();
+        let project = w.home.join("Desktop/project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::write(project.join(".gitignore"), "scratch/\n").unwrap();
+        fs::create_dir_all(project.join("scratch/clone/.git")).unwrap();
+        write(&project.join("scratch/clone/work.rs"), 10);
+        let refusal = w
+            .approve(&project.join("scratch"), Origin::User)
+            .unwrap_err();
+        assert!(matches!(refusal, Refusal::Git { .. }) && refusal.overridable());
+        assert_eq!(w.approve(&project.join("scratch"), Origin::Rule), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_read_inside_is_refused_for_good() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = World::new();
+        let folder = w.home.join("Desktop/stuff");
+        let locked = folder.join("locked");
+        write(&locked.join("x.dll"), 10);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable_anyway = fs::read_dir(&locked).is_ok(); // running as root
+        let result = w.guard.approve_with(&folder, None, Origin::User, true);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable_anyway {
+            assert!(
+                matches!(result, Err(Refusal::Unreadable { .. })),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+mod changed {
+    use super::*;
+
+    /// Builds a plan, changes a deep file (the folder's own date stays the same), cleans.
+    fn clean_after_change(risk: Risk, origin: Origin, bytes: usize) -> (usize, bool) {
+        let w = World::new();
+        let folder = w.home.join("Desktop/out");
+        write(&folder.join("a/b/data"), 100);
+        let plan = CleanPlan::build(vec![risky_item(&folder, risk)], origin, &w.guard);
+        assert_eq!(plan.entries()[0].item().files, 1);
+        write(&folder.join("a/b/data"), bytes);
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        (report.cleaned, folder.exists())
+    }
+
+    #[test]
+    fn deep_changes_are_noticed_except_in_safe_caches() {
+        for (risk, origin) in [
+            (Risk::Review, Origin::User),
+            (Risk::Safe, Origin::User),
+            (Risk::Review, Origin::Rule),
+            (Risk::Caution, Origin::Rule),
+        ] {
+            assert_eq!(clean_after_change(risk, origin, 200), (0, true), "{risk:?}");
+        }
+        assert_eq!(
+            clean_after_change(Risk::Safe, Origin::Rule, 200),
+            (1, false)
+        );
+    }
+
+    #[test]
+    fn a_new_date_alone_counts_as_a_change() {
+        let w = World::new();
+        let folder = w.home.join("Desktop/out");
+        let file = folder.join("a/data");
+        write(&file, 100);
+        let plan = CleanPlan::build(vec![item(&folder)], Origin::User, &w.guard);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.skipped, 1);
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn unchanged_items_are_cleaned() {
+        let w = World::new();
+        let folder = w.home.join("Desktop/out");
+        write(&folder.join("a/data"), 100);
+        let items = items_for_paths(&[folder.clone(), w.home.join("nope")], &CancelToken::new());
+        assert_eq!(items.len(), 1);
+        let plan = CleanPlan::build(items, Origin::User, &w.guard);
+        assert_eq!(plan.entries()[0].item().files, 1);
+        assert!(plan.summary().total_bytes >= 100);
+        let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+        assert_eq!(report.cleaned, 1, "{:?}", report.results);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trailing_slash_on_a_link_never_reaches_its_target() {
+    let w = World::new();
+    let target = w.root.join("elsewhere/precious");
+    write(&target.join("photo.jpg"), 10);
+    let link = w.home.join("Desktop/link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    for ending in ["/", "//", "/."] {
+        let given = PathBuf::from(format!("{}{ending}", link.display()));
+        let approved = w.guard.approve(&given, None, Origin::User).unwrap();
+        assert_eq!(approved.path().as_os_str(), link.as_os_str());
+    }
+    let given = PathBuf::from(format!("{}/", link.display()));
+    let items = items_for_paths(&[given], &CancelToken::new());
+    let plan = CleanPlan::build(items, Origin::User, &w.guard);
+    let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+    assert_eq!(report.cleaned, 1, "{:?}", report.results);
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(target.join("photo.jpg").exists());
+}
+
+#[test]
+fn a_child_of_a_refused_folder_is_checked_on_its_own() {
+    let w = World::new();
+    let parent = w.home.join("Desktop/mixed");
+    write(&parent.join("lib/login.keychain-db"), 10);
+    let child = parent.join("big.bin");
+    write(&child, 10);
+    let secret = w.home.join(".ssh/id");
+    write(&secret, 10);
+    let items = vec![
+        item(&child),
+        item(&parent),
+        item(&secret),
+        item(&w.home.join(".ssh")),
+    ];
+    let plan = CleanPlan::build(items, Origin::User, &w.guard);
+    assert_eq!(plan.entries().len(), 1);
+    assert_eq!(plan.entries()[0].path(), Some(child.as_path()));
+    assert_eq!(plan.refused().len(), 3);
+}
+
+#[test]
+fn a_forced_folder_takes_in_its_children() {
+    let w = World::new();
+    let parent = w.home.join("Desktop/stuff");
+    fs::create_dir_all(parent.join("repo/.git")).unwrap();
+    let child = parent.join("big.bin");
+    write(&child, 10);
+    let mut plan = CleanPlan::build(vec![item(&child), item(&parent)], Origin::User, &w.guard);
+    assert_eq!(plan.entries().len(), 1);
+    assert_eq!(plan.refused().len(), 1);
+    assert_eq!(plan.force(&w.guard), 1);
+    assert_eq!(plan.entries().len(), 1);
+    assert_eq!(plan.entries()[0].path(), Some(parent.as_path()));
+    let report = execute(&plan, PERMANENT, &w.guard, &CancelToken::new(), |_| {});
+    assert_eq!((report.cleaned, report.skipped), (1, 0));
+}
+
+#[test]
+fn command_line_credentials_are_protected_on_every_os() {
+    let guard = SafetyGuard::for_current_user().unwrap();
+    let home = spacerise_core::paths::home_dir().unwrap();
+    for name in [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".azure",
+        ".docker",
+        ".npmrc",
+        ".git-credentials",
+    ] {
+        assert!(guard.config().secrets.contains(&home.join(name)), "{name}");
+    }
+}
+
+mod temp_folder {
+    use super::*;
+
+    fn guard_with_temp(w: &World, temp: &Path) -> SafetyGuard {
+        SafetyGuard::new(GuardConfig {
+            rule_roots: vec![temp.to_path_buf()],
+            ..w.guard.config().clone()
+        })
+    }
+
+    #[test]
+    fn the_temp_folder_itself_stays() {
+        let w = World::new();
+        write(&w.root.join("tmp/x"), 10);
+        for origin in [Origin::User, Origin::Rule] {
+            let result = w.approve(&w.root.join("tmp"), origin);
+            assert_eq!(result, Err(Refusal::KeyFolder));
+        }
+        assert_eq!(w.approve(&w.root.join("tmp/x"), Origin::User), Ok(()));
+    }
+
+    #[test]
+    fn a_drive_or_key_folder_is_no_temp_folder() {
+        let w = World::new();
+        let drive = w.root.ancestors().last().unwrap().to_path_buf();
+        for temp in [
+            drive,
+            w.root.clone(),
+            w.root.join("home"),
+            w.home.clone(),
+            w.home.join("Desktop"),
+            w.home.join("Library"),
+            w.root.join("sys"),
+        ] {
+            let guard = guard_with_temp(&w, &temp);
+            assert!(guard.config().rule_roots.is_empty(), "{}", temp.display());
+            assert!(!guard.is_usable_temp(&temp));
+        }
+        // With the whole disk as temp folder, system files would have been fair game.
+        let guard = guard_with_temp(&w, &w.root);
+        let system = w.root.join("sys/kernel");
+        write(&system, 10);
+        assert!(guard.approve(&system, None, Origin::Rule).is_err());
+        assert!(w.guard.is_usable_temp(&w.root.join("tmp")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_shared_temp_folder_still_works() {
+        let config = GuardConfig {
+            home: "/home/nobody-here".into(),
+            key_folders: vec!["/".into(), "/tmp".into()],
+            rule_roots: vec!["/tmp".into()],
+            ..GuardConfig::default()
+        };
+        assert_eq!(SafetyGuard::new(config).config().rule_roots.len(), 1);
+    }
+}
+
+#[test]
+fn a_home_inside_a_system_folder_can_be_cleaned() {
+    // Fedora Silverblue: `/home` is a link to `/var/home`.
+    let w = World::new();
+    let home = w.root.join("var/home/me");
+    let config = GuardConfig {
+        home: home.clone(),
+        system: vec![w.root.join("var")],
+        key_folders: vec![home.clone()],
+        secrets: vec![home.join(".ssh")],
+        ..GuardConfig::default()
+    };
+    for path in [
+        "var/home/me/a",
+        "var/home/me/.ssh/k",
+        "var/lib/x",
+        "var/home/you/a",
+    ] {
+        write(&w.root.join(path), 10);
+    }
+    let guard = SafetyGuard::new(config);
+    let ok = |path: &str| {
+        guard
+            .approve(&w.root.join(path), None, Origin::User)
+            .is_ok()
+    };
+    assert!(ok("var/home/me/a"));
+    assert!(!ok("var/home/me/.ssh/k"));
+    assert!(!ok("var/lib/x"));
+    assert!(!ok("var/home/you/a"));
+    assert!(!ok("var/home/me"));
+    assert!(!ok("var"));
+}
+
+#[test]
+fn a_selected_folder_with_dlls_keeps_everything_in_it() {
+    let w = World::new();
+    let parent = w.home.join("Desktop/mixed");
+    write(&parent.join("lib/x.dll"), 10);
+    let child = parent.join("sub/big.bin");
+    write(&child, 10);
+    let plan = CleanPlan::build(vec![item(&child), item(&parent)], Origin::User, &w.guard);
+    assert!(plan.is_empty());
+    assert_eq!(plan.refused().len(), 2, "the child is listed too");
+    assert!(plan.refused().iter().all(|r| r.verify.is_some()));
+    // Picked alone, the file is the user's own choice.
+    let plan = CleanPlan::build(vec![item(&child)], Origin::User, &w.guard);
+    assert_eq!(plan.entries().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn every_meaning_of_a_protected_path_is_protected() {
+    use std::os::unix::fs::symlink;
+    let w = World::new();
+    let desk = w.home.join("Desktop");
+    for file in ["data/p/a", "keep/a", "disk/keep/a", "free/a"] {
+        write(&desk.join(file), 10);
+    }
+    symlink(desk.join("data"), desk.join("cur")).unwrap();
+    // The folder this leads to is missing, for example on an unplugged disk.
+    symlink(desk.join("disk/gone"), desk.join("away")).unwrap();
+    let guard = SafetyGuard::new(GuardConfig {
+        user_protected: vec![desk.join("cur/p"), desk.join("away/../keep")],
+        ..w.guard.config().clone()
+    });
+    let refused = |path: &str| {
+        matches!(
+            guard.approve_with(&desk.join(path), None, Origin::User, true),
+            Err(Refusal::UserProtected { .. })
+        )
+    };
+    for path in ["cur/p", "data/p", "data/p/a", "data", "keep", "disk/keep/a"] {
+        assert!(refused(path), "{path}");
+    }
+    assert!(!refused("free"));
+}
+
+/// Some macOS paths name a file without going through its folders.
+#[cfg(target_os = "macos")]
+#[test]
+fn special_macos_paths_are_refused() {
+    use std::os::unix::fs::MetadataExt;
+    let w = World::new();
+    let file = w.home.join("Desktop/a.txt");
+    write(&file, 10);
+    assert_eq!(w.approve(&file, Origin::User), Ok(()));
+    let md = fs::metadata(&file).unwrap();
+    let by_id = format!("{}/{}", md.dev(), md.ino());
+    let shown = file.display();
+    for top in ["", "/System/Volumes/Data", "/system/volumes/DATA"] {
+        for path in [
+            format!("{top}/.vol/{by_id}"),
+            format!("{top}/.VOL/{by_id}"),
+            format!("{top}/.nofollow{shown}"),
+            format!("{top}/.NoFollow{shown}"),
+            format!("{top}/.resolve/1{shown}"),
+        ] {
+            let refusal = w
+                .guard
+                .approve_with(Path::new(&path), None, Origin::User, true)
+                .unwrap_err();
+            assert!(matches!(refusal, Refusal::Protected { .. }), "{path}");
+        }
+    }
+    // A link into one is no way around.
+    let link = w.home.join("Desktop/link");
+    std::os::unix::fs::symlink("/.nofollow", &link).unwrap();
+    let through = PathBuf::from(format!("{}{shown}", link.display()));
+    assert!(w.approve(&through, Origin::User).is_err());
+    assert!(file.exists());
+}
+
+/// The usual macOS file system takes `ſ` for `s`: the name typed is not the one on disk.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_name_on_disk_counts_not_only_the_one_typed() {
+    let w = World::new();
+    let desk = w.home.join("Desktop");
+    write(&desk.join("driver.sys"), 10);
+    write(&desk.join("Old.photoslibrary/db"), 10);
+    let typed = desk.join("driver.\u{17f}y\u{17f}");
+    if !typed.exists() {
+        return; // a case-sensitive disk
+    }
+    needs_verification(w.approve(&typed, Origin::User));
+    assert!(matches!(
+        w.approve(&desk.join("Old.photo\u{17f}library"), Origin::User),
+        Err(Refusal::Protected { .. })
+    ));
 }

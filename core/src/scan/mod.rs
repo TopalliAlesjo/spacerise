@@ -639,21 +639,7 @@ pub struct Measure {
 
 /// Measures a file or folder with the same safe rules as a full scan.
 pub fn measure(path: &Path, cancel: &CancelToken) -> Result<Measure> {
-    let fingerprint = fingerprint(path)?;
-    let tree = scan(&ScanOptions::new(path), cancel, |_| {})?;
-    let root = tree.root().ok_or_else(|| {
-        Error::io(
-            path,
-            std::io::Error::new(std::io::ErrorKind::NotFound, "empty"),
-        )
-    })?;
-    Ok(Measure {
-        size: root.size(),
-        apparent: root.apparent_size(),
-        files: root.file_count(),
-        newest_mtime: root.newest_mtime(),
-        fingerprint,
-    })
+    crate::inspect::inspect(path, cancel).map(|i| i.measure)
 }
 
 /// Turns the collected entries into a [`ScanTree`].

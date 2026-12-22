@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use spacerise_core::startup::{list_startup_items, set_enabled, stop};
 
-use crate::output::format_bytes;
+use crate::output::{format_bytes, safe};
 
 #[derive(Debug, Subcommand)]
 pub enum StartupCommand {
@@ -32,45 +32,52 @@ pub fn run(command: &StartupCommand, json: bool) -> Result<()> {
         StartupCommand::List => {
             let items = list_startup_items();
             if json {
-                println!("{}", serde_json::to_string_pretty(&items)?);
+                outln!("{}", serde_json::to_string_pretty(&items)?);
                 return Ok(());
             }
             if items.is_empty() {
-                println!("No programs start by themselves for this user.");
+                outln!("No programs start by themselves for this user.");
                 return Ok(());
             }
             for item in &items {
                 let state = if item.enabled { "on " } else { "off" };
                 let running = if item.running {
                     format!("running, {}", format_bytes(item.memory))
+                } else if item.uncertain {
+                    "may be running".to_string()
                 } else {
                     String::new()
                 };
-                println!(
+                outln!(
                     "{state}  {:<32} {:<18} {running}",
-                    item.name,
+                    safe(&item.name),
                     item.kind.label()
                 );
-                println!("     id: {}", item.id);
+                outln!("     id: {}", safe(&item.id));
                 if let Some(s) = &item.suggestion {
-                    println!("     suggested ({:?}): {}", s.risk, s.reason);
+                    outln!("     suggested ({:?}): {}", s.risk, s.reason);
                 }
                 if let Some(note) = &item.note {
-                    println!("     {note}");
+                    outln!("     {note}");
                 }
             }
         }
         StartupCommand::Disable { id } => {
             let item = set_enabled(id, false, true)?;
-            println!("{} will no longer start by itself.", item.name);
+            outln!("{} will no longer start by itself.", safe(&item.name));
+            if item.uncertain {
+                outln!(
+                    "A program with the same name is still running. It may be another one, so it was not stopped."
+                );
+            }
         }
         StartupCommand::Enable { id } => {
             let item = set_enabled(id, true, false)?;
-            println!("{} will start by itself again.", item.name);
+            outln!("{} will start by itself again.", safe(&item.name));
         }
         StartupCommand::Stop { id } => {
             stop(id)?;
-            println!("Stopped.");
+            outln!("Stopped.");
         }
     }
     Ok(())

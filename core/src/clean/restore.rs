@@ -87,6 +87,21 @@ pub fn restore(journal: &Journal, id: &str, guard: &SafetyGuard) -> Result<Resto
     restore_from(&trash, journal, id, guard)
 }
 
+/// Like [`restore`], with a stand-in for the trash that the system keeps no record of.
+#[cfg(all(test, unix))]
+pub(super) fn restore_unlisted(
+    journal: &Journal,
+    id: &str,
+    guard: &SafetyGuard,
+) -> Result<RestoreReport> {
+    let places = TrashPlaces::of(guard);
+    let trash = Trash {
+        places,
+        listed: None,
+    };
+    restore_from(&trash, journal, id, guard)
+}
+
 /// The trash as seen by a restore.
 struct Trash {
     places: TrashPlaces,

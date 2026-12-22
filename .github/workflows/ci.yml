@@ -85,4 +85,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+
+      # Only on these throwaway machines: it moves files of its own to the real trash and back.
+      - name: Undo with the real trash
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: cargo test -p spacerise-core --test undo --locked -- --ignored

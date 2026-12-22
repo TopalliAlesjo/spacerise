@@ -255,7 +255,7 @@ fn read<F: FnOnce() -> Option<Vec<Listed>>>(
 mod tests {
     use super::*;
     use crate::clean::journal::{Journal, Record};
-    use crate::clean::restore::restore;
+    use crate::clean::restore::restore_unlisted;
     use crate::clean::trashed::{Identity, fake_trash};
     use crate::clean::{CleanOptions, CleanPlan, execute_logged, items_for_paths};
     use crate::safety::{GuardConfig, Origin, SafetyGuard};
@@ -369,7 +369,7 @@ mod tests {
         );
         assert!(record.report.freed_bytes > 0);
 
-        let undone = restore(&w.journal(), record.id(), &w.guard).unwrap();
+        let undone = restore_unlisted(&w.journal(), record.id(), &w.guard).unwrap();
         assert_eq!((undone.restored, undone.failed), (2, 0), "{undone:?}");
         assert!(files.iter().all(|f| f.exists()));
         let record = &w.records()[0];
@@ -438,7 +438,7 @@ mod tests {
         fs::write(file, &text[..done + 40]).unwrap();
         let record = w.records().remove(0);
         assert_eq!((record.report.cleaned, record.restorable), (1, 1));
-        let undone = restore(&w.journal(), record.id(), &w.guard).unwrap();
+        let undone = restore_unlisted(&w.journal(), record.id(), &w.guard).unwrap();
         assert_eq!(undone.restored, 1);
         assert!(files.iter().all(|f| f.exists()));
     }
@@ -487,7 +487,7 @@ mod tests {
         fs::write(w.root.join("data/clean-..x.running.jsonl"), &text).unwrap();
         let records = w.records();
         assert_eq!((records.len(), records[0].report.results.len()), (1, 3));
-        if let Ok(undone) = restore(&w.journal(), id, &w.guard) {
+        if let Ok(undone) = restore_unlisted(&w.journal(), id, &w.guard) {
             assert_eq!(undone.restored, 0, "{undone:?}");
         }
         assert!(secret.exists() && thrown.exists());

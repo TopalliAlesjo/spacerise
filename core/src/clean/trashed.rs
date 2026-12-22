@@ -320,7 +320,7 @@ pub(crate) fn same_original(listed: &Path, path: &Path) -> bool {
     if cfg!(windows) {
         // Resolved Windows paths start with `\\?\`, which the shell leaves out.
         let plain = |p: &Path| {
-            let text = p.to_string_lossy().to_lowercase();
+            let text = p.to_string_lossy().to_lowercase().replace('/', r"\");
             let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
             match text.strip_prefix(r"unc\") {
                 Some(share) => format!(r"\\{share}"),

@@ -1,13 +1,15 @@
 <script lang="ts">
   import { t, th, tb } from "../lib/i18n.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../components/Icon.svelte";
   import UsageBar from "../components/UsageBar.svelte";
+  import Sparkline from "../components/Sparkline.svelte";
   import FdaBanner from "../components/FdaBanner.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
-  import { scanState, startScan, ui } from "../lib/app.svelte";
-  import { cleanState, runAnalysis } from "../lib/clean.svelte";
+  import { scanState, startScan } from "../lib/app.svelte";
+  import { cleanState } from "../lib/clean.svelte";
+  import { chooseAndScan, freeUpSpace } from "../lib/commands.svelte";
+  import { almostFull, recentPoints } from "../lib/disks";
 
   let disks = $state<api.DiskInfo[]>([]);
   let folders = $state<api.UserFolders | null>(null);
@@ -26,16 +28,21 @@
       .finally(() => (loading = false));
   });
 
-  async function chooseFolder() {
-    const picked = await open({ directory: true, multiple: false, title: t("Choose a folder to scan") });
-    if (typeof picked === "string") startScan(picked);
-  }
+  // Free space over time. Read after the disks, because reading them records today's point.
+  // It is an extra: if it cannot be read, the page simply does without.
+  let trends = $state<Record<string, api.DiskPoint[]>>({});
+  $effect(() => {
+    if (loading) return;
+    api
+      .diskHistory()
+      .then((history) => {
+        trends = Object.fromEntries(history.map((h) => [h.mountPoint, recentPoints(h.points)]));
+      })
+      .catch(() => {});
+  });
 
-  /** Opens Smart Clean and analyzes, unless results are already there (or on their way). */
-  function freeUpSpace() {
-    ui.view = "clean";
-    if (cleanState.status === "idle" || cleanState.status === "error") runAnalysis();
-  }
+  /** Smart Clean works on the computer's own disks; a full external disk is only marked. */
+  const full = $derived(disks.filter((d) => almostFull(d) && !d.removable));
 
   const quick = $derived(
     folders
@@ -59,10 +66,13 @@
     <p class="error">{t("Could not read disks: {error}", { error: tb(error) })}</p>
   {/if}
 
-  <section class="card free" aria-labelledby="free-title">
+  <section class="card free" class:low={full.length > 0} aria-labelledby="free-title">
     <span class="free-icon"><Icon name="sparkles" size={26} /></span>
     <div class="free-text">
       <h2 id="free-title">{t("Free up space")}</h2>
+      {#each full as disk (disk.mountPoint)}
+        <p class="low-text">{t("{disk} is almost full: {size} free ({percent}).", { disk: disk.label, size: formatBytes(disk.available), percent: formatPercent(disk.available, disk.total) })}</p>
+      {/each}
       <p class="muted">{t("Find files you can remove. Nothing is deleted until you confirm.")}</p>
     </div>
     <button class="btn primary big" onclick={freeUpSpace}>
@@ -86,12 +96,14 @@
               <strong>{disk.label}</strong>
               <span class="muted mono">{disk.mountPoint} · {disk.fileSystem}{disk.removable ? ` · ${t("removable")}` : ""}</span>
             </div>
+            {#if almostFull(disk)}<span class="badge review">{t("Almost full")}</span>{/if}
           </div>
           <UsageBar used={disk.used} total={disk.total} />
           <div class="numbers">
             <span>{@html th("<strong>{used}</strong> used ({percent})", { used: formatBytes(disk.used), percent: formatPercent(disk.used, disk.total) })}</span>
             <span>{@html th("<strong>{free}</strong> free of {total}", { free: formatBytes(disk.available), total: formatBytes(disk.total) })}</span>
           </div>
+          {#if (trends[disk.mountPoint]?.length ?? 0) >= 2}<Sparkline points={trends[disk.mountPoint]} />{/if}
           <button
             class="btn"
             disabled={scanState.status === "scanning"}
@@ -114,7 +126,7 @@
         {t(f.label)}
       </button>
     {/each}
-    <button class="btn" disabled={scanState.status === "scanning"} onclick={chooseFolder}>
+    <button class="btn" disabled={scanState.status === "scanning"} onclick={chooseAndScan}>
       <Icon name="plus" size={16} /> {t("Choose folder…")}
     </button>
   </div>
@@ -157,6 +169,20 @@
     color: var(--accent);
   }
 
+  .free.low {
+    border-color: color-mix(in srgb, var(--review) 45%, var(--border));
+  }
+
+  .low-text {
+    color: var(--review);
+    font-weight: 600;
+  }
+
+  .top .badge {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
   .free-text {
     flex: 1;
     min-width: 0;
@@ -196,6 +222,7 @@
 
   .disk .btn {
     align-self: flex-start;
+    margin-top: auto;
   }
 
   .top {

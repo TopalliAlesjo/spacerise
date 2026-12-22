@@ -1,6 +1,7 @@
 // Smart Clean state: the last analysis and what the user selected.
 import { SvelteSet } from "svelte/reactivity";
 import * as api from "./api";
+import { cancelTask, runTask, whenFree } from "./tasks.svelte";
 
 export type CleanStatus = "idle" | "running" | "done" | "error";
 
@@ -19,15 +20,22 @@ export function defaultSelected(item: api.CleanItem): boolean {
   return item.risk === "safe" && !item.permanent;
 }
 
-export async function runAnalysis() {
+/** Looks for what can be cleaned; asks first if that stops something else. */
+export function runAnalysis() {
+  whenFree(analyze);
+}
+
+async function analyze() {
   const mine = ++generation;
   cleanState.status = "running";
   cleanState.progress = null;
   cleanState.error = "";
   try {
-    const analysis = await api.analyzeClean([], (p) => {
-      if (mine === generation) cleanState.progress = p;
-    });
+    const analysis = await runTask("analysis", () =>
+      api.analyzeClean([], (p) => {
+        if (mine === generation) cleanState.progress = p;
+      }),
+    );
     if (mine !== generation) return;
     cleanState.analysis = analysis;
     cleanState.selected.clear();
@@ -48,7 +56,7 @@ export async function runAnalysis() {
 export async function cancelAnalysis() {
   generation++;
   cleanState.status = cleanState.analysis ? "done" : "idle";
-  await api.cancelOperation();
+  await cancelTask();
 }
 
 /** Forgets the analysis: after a clean it no longer matches the disk. */

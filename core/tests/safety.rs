@@ -64,6 +64,7 @@ impl World {
             app_data: vec![home.join("Library")],
             user_protected: vec![home.join("Desktop/projects/important")],
             trash: vec![root.join("trash")],
+            ..GuardConfig::default()
         };
         World {
             guard: SafetyGuard::new(config),
@@ -959,9 +960,27 @@ mod italian {
             Refusal::Changed => 12,
             Refusal::UserProtected { .. } => 13,
             Refusal::ContainsMount { .. } => 14,
+            Refusal::App { .. } => 15,
         }
     }
-    const KINDS: usize = 15;
+    const KINDS: usize = 16;
+
+    /// Every text in `spacerise_core::apps::reasons`, read from its source so that a new one
+    /// cannot be forgotten here.
+    fn app_reasons() -> Vec<Refusal> {
+        let source = include_str!("../src/apps/mod.rs").replace("\r\n", "\n");
+        let start = source.find("pub mod reasons {").unwrap();
+        let module = &source[start..start + source[start..].find("\n}").unwrap()];
+        let text = Regex::new(r#"(?s)pub const \w+: &str =\s+"([^"]+)";"#).unwrap();
+        let reasons: Vec<Refusal> = text
+            .captures_iter(module)
+            .map(|c| Refusal::App {
+                reason: c[1].to_string(),
+            })
+            .collect();
+        assert_eq!(reasons.len(), module.matches("pub const").count());
+        reasons
+    }
 
     /// Every reason, with the details the guard gives it.
     fn refusals(w: &World) -> Vec<Refusal> {
@@ -1038,7 +1057,8 @@ mod italian {
             return;
         };
         let w = World::new();
-        let refusals = refusals(&w);
+        let mut refusals = refusals(&w);
+        refusals.extend(app_reasons());
         let mut kinds: Vec<usize> = refusals.iter().map(kind).collect();
         kinds.sort_unstable();
         kinds.dedup();

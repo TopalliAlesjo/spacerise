@@ -164,16 +164,18 @@ button {
     box-shadow 0.12s ease;
 }
 
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--btn-bg-hover);
   border-color: var(--btn-border-hover);
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--btn-bg-active);
 }
 
-.btn:disabled {
+/* aria-disabled: busy for a moment, but the keyboard focus stays on it. */
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }

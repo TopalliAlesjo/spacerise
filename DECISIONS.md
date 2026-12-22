@@ -121,7 +121,7 @@ backend thread finishes on its own once the OS call returns.
 ## D18 — Rules are data; providers are code
 
 Rule files (`core/rules/*.toml`) can only describe *where* to look (`paths` with a leading
-variable, or a `dir_name` with marker files) and *how risky* it is. Unknown fields are
+variable and at most one wildcard folder, see D61, or a `dir_name` with marker files) and *how risky* it is. Unknown fields are
 rejected, so a rule cannot smuggle in a command. The three things that need an external
 tool (Docker, emptying the trash, deleting unavailable iOS simulators) are built-in
 providers that a rule can only name. Rule files live in `core/rules/` so the core crate
@@ -152,8 +152,8 @@ like `/tmp` safe.
 
 Files and folders go to the system trash through the `trash` crate. On macOS it uses
 `NSFileManager` instead of asking Finder via AppleScript: no "Spacerise wants to control
-Finder" prompt, at the cost of Finder's "Put Back" menu item (items can still be dragged
-back). Permanent deletion needs both the `Permanent` mode and an explicit confirmation
+Finder" prompt. Finder's "Put Back" may not work for such items, but Spacerise notes where each
+one landed and can put it back itself (D55). Permanent deletion needs both the `Permanent` mode and an explicit confirmation
 (typing `delete` in the CLI, `DELETE` in the app). Actions that can never go to the trash
 (Docker prune, emptying the trash, deleting simulators) are always marked permanent and
 need the same confirmation. On macOS, emptying the trash removes the contents of `~/.Trash`
@@ -167,7 +167,8 @@ immediately before touching each one. Paths are checked both as given and with t
 folders' symlinks resolved, so a symlinked folder cannot smuggle in a system path. A symlink
 item is removed as a link; its target is never touched. Items proposed by a rule may clean
 inside app-data folders (`~/Library`, `AppData`, `~/.config`) that the rule targets; paths the
-user picks by hand may not.
+user picks by hand may not. An app being uninstalled, and its own data, have an origin of their
+own (D58).
 
 ## D24 — Git repositories
 
@@ -258,10 +259,10 @@ from every folder above them, so the space map stays truthful without a new scan
 `~/.mozilla`, `~/.thunderbird`, `~/snap` and `~/.var/app` (Flatpak) hold browser and app
 profiles, so they count as app data: only rules may clean inside them.
 
-## D37 — Dates in English
+## D37 — Dates in the interface language
 
-The interface is in English, so dates are formatted in English too ("Sep 11, 2025"), in the
-user's time zone, instead of mixing the system language into English text.
+Dates are formatted in the language of the interface ("Sep 11, 2025" in English), in the user's
+time zone, instead of mixing the system language into the text.
 
 ## D38 — Memory: show and quit, never "purge"
 
@@ -373,7 +374,8 @@ AppData folders that match nothing in the uninstall list, Program Files, the Sta
 programs or `PATH`, and were not used for 180 days, are offered; folders on `PATH` and known tool
 and system folders are skipped. On Linux only Flatpak (`~/.var/app`) and Snap (`~/snap`) data of
 apps that are no longer installed. Preferences files are left alone (tiny, and too often written
-by helpers that have no app). Leftovers are deduplicated last: a folder another rule explains is
+by helpers that have no app). The folders `Google` and `JetBrains` are never leftovers: they hold
+the local history and scratch files of IDEs. Leftovers are deduplicated last: a folder another rule explains is
 offered by that rule. They go to the trash and through the safety guard like every rule item.
 
 ## D47 — Languages
@@ -483,3 +485,169 @@ An analysis has no finding for a rule whose matches were all too recent or prote
 never shows empty groups. The totals of such items are on the analysis itself (each path once, even
 when several rules match it), which lets the command line explain an empty result without searching
 the disk again.
+
+## D55 — Undoing a clean
+
+Each logged item notes where it landed in the trash, the folder it was in (links resolved), and its
+kind, size, date and file number. macOS returns the place from `trashItemAtURL`; `objc2-foundation`,
+already used by the `trash` crate, exposes it without unsafe code. Nothing has to be searched, so
+undo works without Full Disk Access: that permission is needed to list `~/.Trash`, not to move a
+known item out of it. Linux and Windows do not return the place, so their trash is listed once after
+a clean.
+
+Putting back never replaces anything. macOS and Linux use a rename that fails if the name is taken,
+into a folder opened level by level without following links, so a folder swapped for a link cannot
+redirect it. A disk without such a rename gives an error rather than a risk. Windows has no such call
+without unsafe code: the name is checked right before the shell moves the item, which leaves a very
+short window.
+
+The log is a plain file, so it is not trusted. The item must be directly in the user's own trash and
+still be the same one (same file number, or same size and date). It must have come from the place it
+goes to: Linux and Windows trashes record that; on macOS only its name can be compared. The guard's
+hard protections apply to the destination, including folders the user protected. App data is allowed,
+since most caches live there, except places whose programs start by themselves (LaunchAgents,
+autostart, shell profiles). An app may go back to `/Applications`, though the folder is a system one.
+
+The log stays append-only. An undo adds a line with the clean's id and the items put back; older
+versions skip it, and ignore the new fields. Records without an id get one derived from their text.
+If a power cut left half a line at the end, the next record starts on a new one.
+
+A clean can be cut short by a quit, a crash or a power cut. While it runs, a file of its own next to
+the log (`clean-<id>.running.jsonl`) gets a line before and after each item, written to the disk about
+once a second, and is held with a file lock. When the clean ends, its record goes in the log and the
+file is deleted. A file that nobody holds is an interrupted clean: History shows it as such and it can
+be undone, with the same checks as the log. The log's own format did not change, so 0.4.0 reads it as
+before; it does not show interrupted cleans. An item that was moved just before the cut, without its
+second line, is looked for only in the user's trash and put back only if it is certainly the same.
+On disks without file locks a clean that is still running may show as interrupted.
+
+## D56 — Free-space trend
+
+One small file holds at most one point per disk every 6 hours, for 400 days and 40 disks. It follows
+the scan history setting and is deleted with it. Points later than the present, left by a wrong
+clock, are dropped, because they would block new ones.
+
+## D57 — CSV export
+
+Names come from whoever made the files, and spreadsheets run cells that start with `=`, `+`, `-` or
+`@`. Every path is quoted, such cells get an apostrophe, and control characters are written out. The
+file starts with a UTF-8 mark so that Excel shows accents. The path comes from the window, so the
+engine only writes absolute paths ending in `.csv`, and replaces a file only once the new one is
+complete.
+
+## D58 — Uninstalling apps
+
+On macOS an app is a folder the user may drag to the trash, so Spacerise does the same and takes the app's own data
+along. The guard has an origin for it, `Uninstall`, that opens nothing by itself: it needs a scope, which only the
+engine can make, from a fresh look at the disk (the UI sends an id that is only compared with that list). A scope
+names one bundle directly in `/Applications` or `~/Applications` (or one folder below) and existing paths in
+`~/Library` named exactly after its bundle id: Containers, Application Support, Caches, HTTPStorages, WebKit, Saved
+Application State, Preferences (also ByHost) and Logs. The guard tests those locations again itself. All other
+protections apply, soft ones too; there is no "Force" and no permanent deletion.
+
+Data is left out when in doubt: folders named after the app or its vendor, group containers, containers of
+extensions, links, ids with fewer than three parts, and everything when another installed app has the same id or one
+nested in it (`com.vendor.App.Helper`), since those share data. A different app of the same vendor does not block
+data named exactly after this one. These apps stay: Apple's, Spacerise, running ones, those owned by another user (App
+Store and all-users installs: Finder can ask for a password, Spacerise never does), those without a readable
+`Info.plist`, and those with DLLs (D48), which includes many .NET and some Electron apps.
+
+The app goes first. Right before, the engine looks again: same id, not running, data still only its own, nothing
+changed since the preview. If the app stays for any reason its data stays too. Data that is refused on its own (a DLL
+inside, a protected folder) stays while the app goes, and the preview says so. Login items and launch agents outside
+the bundle are only reported.
+
+Bundle ids and dates of use come from Spotlight's index, so no other folder is opened. Without Full Disk Access,
+containers are listed with size 0: measuring them would make macOS ask for permission.
+
+An app's data counts as its own only if no other copy of the app exists, and Spotlight is what knows of
+copies elsewhere. If it fails, takes too long, answers nothing or does not even list the app being
+removed, the data stays and the preview says why. The app folders are also searched 8 levels deep, and
+inside bundles where helper apps live, without relying on Spotlight.
+
+On Windows and Linux Spacerise removes nothing. The registry's `UninstallString` is never run: any program can write
+the user's list, the text needs shell-like parsing, and uninstallers often need administrator rights. Spacerise opens
+Settings > Installed apps at a fixed address instead. Folders from the registry are only measured below the usual
+install folders, never on a network path. On Linux it opens the software centre, if there is one, without passing
+anything on.
+
+An uninstall is undone like any clean (D55): the app may go back to the folder it came from, although
+that folder is a system one, and to no other place there.
+
+## D59 — Details of a DLL
+
+"To verify" is only useful if the user can find out what a DLL is. `inspect_library` reads the
+version resource, the import tables, the processor and whether a signature block is present, and
+judges the owner from the path. It never loads the file, does not open cloud-only files, and does
+not follow a link. "Signature present" is all it says: checking one needs the system's certificates,
+and Windows signs many of its own files in separate catalogs, so "none in the file" is no alarm.
+
+The parser is written by hand (about 300 lines). `object` and `goblin` (both MIT or Apache-2.0) are
+good, but neither decodes version resources, which is the part that matters most here, and they
+expect the whole file in memory or a cache of it. Every offset is checked against the file, all
+reads of one file together stay under 2 MB, and tables and loops have fixed limits. Tests cut a valid file at
+every length and damage it at random with a fixed seed.
+
+The outermost meaningful folder decides the owner: `node_modules` inside an installed app belongs to
+the app. App data can outlive its app, so a folder in `AppData` gives a name but the hint stays
+"unknown". "Used by" lists at most five programs from the app's folder (or the file's own one) whose
+import table names the file. An empty list proves nothing: programs also load libraries while
+running, and .NET programs do not list theirs there. It is not computed for Windows' own files.
+
+## D60 — Empty folders
+
+They free nothing, so no risk is worth taking. Besides what the guard refuses, the search does not
+enter app data, hidden folders at any depth, `node_modules`, bundles, document packages, virtual
+machines, `*.git`, other disks, cloud-only folders, and folders that look like an installed program (a
+DLL or an uninstaller in them) or a tool's (`pyvenv.cfg`, `conda-meta`, `CACHEDIR.TAG`).
+
+Some software needs its empty folders: git does not recognise a repository without `refs`, and
+PostgreSQL does not start without `pg_notify`. So a marker file keeps the whole tree below it, even when
+the search starts inside: repositories (also bare ones), databases, mail folders, backups, game and
+media libraries, and any project with a usual manifest (`package.json`, `Cargo.toml`, `*.sln`...). The
+home folder itself is exempt, or one stray file there would hide everything. The price is that a stray
+manifest in a folder such as Downloads hides the empty folders in it.
+
+Whatever is not entered, cannot be read, or changed in the last day counts as content, so the folders
+above it stay. Folders like Desktop and Music are searched but never offered. The count is of the empty
+folders inside the listed one.
+
+## D61 — One wildcard folder in a rule path
+
+Browsers and IDEs keep one folder per profile or version (`Profile 1`, `IntelliJIdea2025.3`). A rule
+path may use a wildcard for one folder in the middle, with limits that keep D18 true: never the first
+folder after the variable (`{home}/*/x` would look everywhere), only one, and then the last segment
+is an exact name, so what is removed is always spelled out. Links are not followed. Such a rule is as
+specific as one with an exact path (D19).
+
+## D62 — App folders that mix caches and data
+
+Only named cache folders are listed for browsers, chat apps and editors, never the folder of the app
+or `Service Worker` (offline data of web apps). Three folders inside the general cache folders are not
+only caches, so the "App caches" rules of macOS and Linux no longer offer them whole: JetBrains and
+Android Studio keep the local history of the user's files there, Spotify may keep offline songs, and
+on Linux `~/.cache/huggingface` holds the sign-in token and AI models are slow to download again.
+Their own rules offer the parts that can go. For JetBrains IDEs and Android Studio that is only the
+logs: the contents of the local history are in the same store as `caches`, and the history is deleted when
+that store is made again, so "the IDE recreates it" is true and still loses the user's work. `index` is
+left out too, because its independence is not certain. Steam's shader cache is Review: for some Windows
+games it also holds converted videos. Windows' `Package Cache` is never listed: repairing or
+removing programs needs it.
+
+iPhone and iPad backups (`MobileSync`) are never offered and are fully protected on macOS and
+Windows, because they are often the only copy. Only the system installers (`.ipsw`) that Finder and
+iTunes download again are offered.
+
+## D63 — Property lists have limits
+
+`Info.plist` and launch agents come from any app, and a deeply nested one could exhaust the stack and end
+the program. One reader serves every use: at most 8 MB, 64 levels, 200,000 values and 32 MB of text,
+counted while reading, before anything is built. A file beyond a limit counts as damaged. This uses the
+event reader of the `plist` crate, which its authors may change in a minor version, so the version is
+pinned to `~1.10.5`.
+
+## D64 — Nothing stops a clean but its own Stop button
+
+Scans and searches replace one another, but a clean or an undo that is running is never cancelled by
+another command. The new one is refused with a message, before it changes anything: a refused clean
+keeps its preview. The check is in the engine side of the app, so it does not depend on the interface.

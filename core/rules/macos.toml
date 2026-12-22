@@ -11,8 +11,11 @@ description = "Caches that apps keep in ~/Library/Caches. Apps rebuild them as n
 category = "system-cache"
 risk = "safe"
 paths = ["{cache}/*"]
-# Apple's own caches and iCloud state are left alone.
-exclude = ["com.apple.*", "CloudKit", "Cloud*", "FamilyCircle", "*.keychain*"]
+# Apple's own caches and iCloud state are left alone. JetBrains IDEs and Android Studio (in
+# "Google") keep the local history of the user's files here, before 2020 in a folder of their own
+# (`IntelliJIdea2019.3`): no rule offers any of it. Spotify may keep offline songs: its own rule
+# offers just the cache.
+exclude = ["com.apple.*", "CloudKit", "Cloud*", "FamilyCircle", "*.keychain*", "JetBrains", "Google", "IntelliJIdea*", "IdeaI*", "PyCharm*", "WebStorm*", "PhpStorm*", "RubyMine*", "CLion*", "GoLand*", "DataGrip*", "Rider*", "AppCode*", "MPS*", "AndroidStudio*", "com.jetbrains.*", "com.google.android.studio*", "com.spotify.client"]
 note = "Quit apps before cleaning their caches."
 
 [[rule]]
@@ -23,6 +26,47 @@ category = "system-cache"
 risk = "review"
 paths = ["{temp}/*"]
 min_age_days = 3
+
+# ── Browsers and media ────────────────────────────────────────────────────────
+# On macOS browsers keep profiles in Application Support and only caches in ~/Library/Caches.
+
+[[rule]]
+id = "macos.browser-caches"
+name = "Browser caches"
+description = "Copies of web pages and images kept by your browsers (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc). They are downloaded again as you browse, so the first visits are slower. Bookmarks, history, cookies, passwords and open tabs are not touched."
+category = "system-cache"
+risk = "safe"
+paths = [
+  "{cache}/Google/Chrome",
+  "{cache}/Microsoft Edge",
+  "{cache}/BraveSoftware/Brave-Browser",
+  "{cache}/Firefox/Profiles",
+  "{cache}/com.operasoftware.Opera",
+  "{cache}/Vivaldi",
+  "{cache}/Arc/User Data",
+]
+note = "Close the browser first."
+
+[[rule]]
+# Offline songs are in `Storage` or `PersistentCache`, which are never listed.
+id = "macos.spotify-cache"
+name = "Spotify cache"
+description = "Music and images Spotify keeps after you play them. Spotify downloads them again when you listen."
+category = "system-cache"
+risk = "review"
+paths = ["{cache}/com.spotify.client/Data"]
+note = "Quit Spotify first. Songs downloaded for offline listening are kept elsewhere, but some versions may have to download them again."
+
+# ── iPhone and iPad ───────────────────────────────────────────────────────────
+
+[[rule]]
+id = "macos.device-updates"
+name = "iPhone and iPad system updates"
+description = "iOS and iPadOS installers (.ipsw) downloaded to update or restore a device from this computer, at least 14 days old. The device itself is not affected; the file is downloaded again if you need it."
+category = "downloads"
+risk = "review"
+paths = ["{library}/iTunes/iPhone Software Updates/*.ipsw", "{library}/iTunes/iPad Software Updates/*.ipsw"]
+min_age_days = 14
 
 # ── Developer ─────────────────────────────────────────────────────────────────
 

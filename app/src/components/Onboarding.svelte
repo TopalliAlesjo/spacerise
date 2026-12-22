@@ -7,6 +7,7 @@
   let { os, onDone }: { os: string; onDone: () => void } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let heading = $state<HTMLHeadingElement>();
   let fda = $state<api.AccessStatus>("unknown");
 
   async function check() {
@@ -15,6 +16,8 @@
 
   $effect(() => {
     dialog?.showModal();
+    // From the top: the first button is far below, and focusing it would scroll the welcome away.
+    heading?.focus();
     check();
     // Coming back from System Settings: check again automatically.
     window.addEventListener("focus", check);
@@ -42,7 +45,7 @@
         <rect x="44" y="8" width="14" height="50" rx="4" />
       </svg>
       <div>
-        <h2 id="welcome-title">{t("Welcome to Spacerise")}</h2>
+        <h2 id="welcome-title" tabindex="-1" bind:this={heading}>{t("Welcome to Spacerise")}</h2>
         <p class="muted">{t("See what fills your disk. Free space without breaking anything.")}</p>
       </div>
     </div>
@@ -111,6 +114,10 @@
     flex-direction: column;
     gap: 18px;
     padding: 26px 28px 22px;
+  }
+
+  h2:focus {
+    outline: none;
   }
 
   .hero {

@@ -3,9 +3,9 @@
 use anyhow::Result;
 use clap::Args;
 use spacerise_core::clean::Mode;
-use spacerise_core::clean::journal::Journal;
+use spacerise_core::clean::journal::{Journal, Record};
 
-use crate::output::{date_time, format_bytes};
+use crate::output::{count, date_time, format_bytes, safe};
 
 #[derive(Debug, Args)]
 pub struct HistoryArgs {
@@ -30,12 +30,14 @@ pub fn run(args: &HistoryArgs, json: bool) -> Result<()> {
         return Ok(());
     }
     outln!(
-        "{:<22} {:<10} {:>9} {:>8} {:>7}  SOURCE",
+        "{:<16}  {:<22} {:<10} {:>9} {:>8} {:>7}  {:<6}  UNDO",
+        "ID",
         "WHEN",
         "MODE",
         "SIZE",
         "ITEMS",
-        "FAILED"
+        "FAILED",
+        "SOURCE"
     );
     for record in records.iter().take(args.limit) {
         let report = &record.report;
@@ -45,16 +47,38 @@ pub fn run(args: &HistoryArgs, json: bool) -> Result<()> {
             Mode::DryRun => "dry run",
         };
         outln!(
-            "{:<22} {:<10} {:>9} {:>8} {:>7}  {}",
+            "{:<16}  {:<22} {:<10} {:>9} {:>8} {:>7}  {:<6}  {}",
+            record.id(),
             date_time(report.started_at),
             mode,
             format_bytes(report.freed_bytes),
             report.cleaned,
             report.failed,
-            record.source
+            safe(&record.source),
+            undo_text(record)
         );
     }
     outln!();
+    if records.iter().take(args.limit).any(|r| r.restorable > 0) {
+        outln!("To put a clean back: spacerise undo <ID>");
+    }
     outln!("Log file: {}", journal.path().display());
     Ok(())
+}
+
+/// What an undo can still do, or what one did.
+fn undo_text(record: &Record) -> String {
+    let results = &record.report.results;
+    let back = results.iter().filter(|r| r.restored).count() as u64;
+    let text = match (record.restorable as u64, back) {
+        (0, 0) => "-".into(),
+        (0, back) => format!("{} put back", count(back)),
+        (left, 0) => format!("{} in the trash", count(left)),
+        (left, back) => format!("{} in the trash, {} put back", count(left), count(back)),
+    };
+    if record.unfinished {
+        format!("{text} (cut short)")
+    } else {
+        text
+    }
 }

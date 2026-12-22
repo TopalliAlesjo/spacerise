@@ -41,6 +41,23 @@
       .filter((c) => c.findings.length > 0);
   });
 
+  type Group = (typeof categories)[number];
+
+  /** What only people who program have: last, and closed, so that it does not bury the rest. */
+  const DEVELOPER: api.Category[] = ["dev-artifacts", "package-cache", "docker"];
+  const everyday = $derived(categories.filter((c) => !DEVELOPER.includes(c.category)));
+  const developer = $derived(categories.filter((c) => DEVELOPER.includes(c.category)));
+  let devOpen = $state<boolean | null>(null);
+  const showDeveloper = $derived(devOpen ?? everyday.length === 0);
+  const developerSums = $derived.by(() => {
+    const chosen = developer.flatMap((g) => g.findings.flatMap((f) => f.items)).filter((i) => cleanState.selected.has(i.id));
+    return {
+      size: developer.reduce((s, g) => s + g.size, 0),
+      selected: chosen.length,
+      selectedSize: chosen.reduce((s, i) => s + i.size, 0),
+    };
+  });
+
   /** DLL files found by any rule: listed in their own group, never selectable. */
   const toVerify = $derived((cleanState.analysis?.findings ?? []).flatMap((f) => f.toVerify).sort((a, b) => b.size - a.size));
   let showVerify = $state(false);
@@ -87,12 +104,12 @@
       <h1>{t("Smart Clean")}</h1>
       <p class="muted">{t("Only items marked Safe are selected for you.")}</p>
     </div>
-    {#if cleanState.status === "running"}
-      <button class="btn" onclick={cancelAnalysis}>{t("Cancel")}</button>
-    {:else if cleanState.status !== "idle"}
-      <button class="btn" onclick={runAnalysis}>
-        <Icon name="sparkles" size={16} />
-        {t("Analyze again")}
+    {#if cleanState.status !== "idle"}
+      {@const running = cleanState.status === "running"}
+      <!-- One button for both, so that the keyboard stays on it. -->
+      <button class="btn" onclick={() => (running ? cancelAnalysis() : runAnalysis())}>
+        {#if !running}<Icon name="sparkles" size={16} />{/if}
+        {running ? t("Cancel") : t("Analyze again")}
       </button>
     {/if}
   </header>
@@ -123,7 +140,7 @@
       <span class="empty-icon"><Icon name="sparkles" size={28} /></span>
       <h2>{t("Find what you can safely remove")}</h2>
       <p class="muted">
-        {t("Spacerise looks for caches, build folders and leftovers, and only reads sizes. Nothing is deleted until you review the list and confirm.")}
+        {t("Spacerise looks for caches, temporary files and leftovers of removed apps, and only reads sizes. Nothing is deleted until you review the list and confirm.")}
       </p>
       <button class="btn primary big" onclick={runAnalysis}><Icon name="sparkles" size={16} /> {t("Analyze")}</button>
       <ul class="muted legend">
@@ -139,14 +156,68 @@
       {@html th("Found <strong>{size}</strong> in {time}.", { size: formatBytes(cleanState.analysis.total), time: formatDuration(cleanState.analysis.durationMs) })}
     </p>
     {#if categories.length === 0}
-      <EmptyState icon="check" heading={t("Nothing to clean right now")} body={t("Spacerise found no caches, build folders or leftovers to remove.")} />
+      <EmptyState icon="check" heading={t("Nothing to clean right now")} body={t("Spacerise found no caches, temporary files or leftovers of removed apps.")} />
     {/if}
-    {#each categories as group (group.category)}
-      <section class="card group">
-        <h2>
+    {#each everyday as group (group.category)}
+      {@render categoryCard(group, false)}
+    {/each}
+    {#if developer.length > 0}
+      <section class="card developer">
+        <button class="finding-main dev-head" onclick={() => (devOpen = !showDeveloper)} aria-expanded={showDeveloper} aria-controls="for-developers">
+          <span class="chevron" class:down={showDeveloper}><Icon name="chevron" size={14} /></span>
+          <span class="dev-text">
+            <span class="title">{t("For developers")}</span>
+            <span class="desc muted">{t("Project files, package caches and Docker. The Safe ones are already selected.")}</span>
+          </span>
+          <span class="dev-sums">
+            <span class="size">{formatBytes(developerSums.size)}</span>
+            <span class="desc" class:muted={developerSums.selected === 0}>
+              {tn(developerSums.selected, "{count} selected · {size}", "{count} items selected · {size}", { count: formatCount(developerSums.selected), size: formatBytes(developerSums.selectedSize) })}
+            </span>
+          </span>
+        </button>
+        {#if showDeveloper}
+          <div id="for-developers">
+            {#each developer as group (group.category)}
+              {@render categoryCard(group, true)}
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
+    {#if toVerify.length > 0}
+      <section class="card verify">
+        <button class="finding-main" onclick={() => (showVerify = !showVerify)} aria-expanded={showVerify} aria-controls="to-verify">
+          <span class="title">
+            <Icon name="lock" size={15} />
+            {t("To verify")}
+            <span class="badge neutral">{formatCount(toVerify.length)}</span>
+          </span>
+          <span class="desc muted">{t("DLL files are never cleaned and are not counted in the totals.")}</span>
+        </button>
+        {#if showVerify}<div id="to-verify" class="verify-list"><VerifyList entries={toVerify} /></div>{/if}
+      </section>
+    {/if}
+  {/if}
+
+  {#if cleanState.analysis && cleanState.status === "done" && categories.length > 0}
+    <div class="bar card">
+      <span>{@html th(selection.count === 1 ? "<strong>{count}</strong> item selected · <strong>{size}</strong>" : "<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
+      {#if onReview}
+        <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
+          {t("Review & clean…")}
+        </button>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+{#snippet categoryCard(group: Group, nested: boolean)}
+      <section class="group" class:card={!nested}>
+        <svelte:element this={nested ? "h3" : "h2"} class="group-title">
           <span>{t(api.CATEGORY_LABELS[group.category])}</span>
           <span class="muted">{formatBytes(group.size)}</span>
-        </h2>
+        </svelte:element>
         {#each group.findings as finding (finding.rule.id)}
           {@const state = findingState(finding)}
           {@const text = ruleText(finding.rule)}
@@ -197,33 +268,7 @@
           </div>
         {/each}
       </section>
-    {/each}
-    {#if toVerify.length > 0}
-      <section class="card verify">
-        <button class="finding-main" onclick={() => (showVerify = !showVerify)} aria-expanded={showVerify} aria-controls="to-verify">
-          <span class="title">
-            <Icon name="lock" size={15} />
-            {t("To verify")}
-            <span class="badge neutral">{formatCount(toVerify.length)}</span>
-          </span>
-          <span class="desc muted">{t("DLL files are never cleaned and are not counted in the totals.")}</span>
-        </button>
-        {#if showVerify}<div id="to-verify" class="verify-list"><VerifyList entries={toVerify} /></div>{/if}
-      </section>
-    {/if}
-  {/if}
-
-  {#if cleanState.analysis && cleanState.status === "done" && categories.length > 0}
-    <div class="bar card">
-      <span>{@html th(selection.count === 1 ? "<strong>{count}</strong> item selected · <strong>{size}</strong>" : "<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
-      {#if onReview}
-        <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
-          {t("Review & clean…")}
-        </button>
-      {/if}
-    </div>
-  {/if}
-</section>
+{/snippet}
 
 <style>
   .page {
@@ -328,7 +373,45 @@
     padding: 6px 0;
   }
 
-  .group h2 {
+  .developer {
+    padding: 8px 0;
+  }
+
+  .finding-main.dev-head {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 16px;
+    outline-offset: -2px;
+  }
+
+  .dev-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .dev-sums {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    white-space: nowrap;
+  }
+
+  .chevron {
+    display: grid;
+    color: var(--text-muted);
+  }
+
+  .chevron.down {
+    transform: rotate(90deg);
+  }
+
+  .group-title {
+    margin: 0;
     display: flex;
     justify-content: space-between;
     padding: 10px 16px 6px;

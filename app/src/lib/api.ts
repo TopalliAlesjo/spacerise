@@ -145,9 +145,9 @@ export function startScan(
 
 /** Turns a rejected invoke into a readable message. */
 export function errorMessage(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return String(e);
+  const text = e instanceof Error ? e.message : String(e);
+  // The engine's label for this kind of error says nothing to the user.
+  return text.replace(/^invalid input: /, "");
 }
 
 // ── Smart Clean ───────────────────────────────────────────────────────────────
@@ -268,6 +268,8 @@ export interface PlanView {
   totalBytes: number;
   trashBytes: number;
   permanentBytes: number;
+  /** The entries can only go to the trash (uninstalling an app). */
+  trashOnly: boolean;
 }
 
 export type Outcome =
@@ -284,9 +286,13 @@ export interface EntryResult {
   outcome: Outcome;
   /** Bytes removed permanently before a deletion that ended early. */
   partlyFreed: number;
+  /** Put back by an undo. Only ever true in the history. */
+  restored: boolean;
 }
 
 export interface CleanReport {
+  /** Entry of the clean log this report became, for Undo. Null for a dry run. */
+  id: string | null;
   mode: Mode;
   startedAt: number;
   durationMs: number;
@@ -304,6 +310,11 @@ export interface CleanProgress {
 }
 
 export interface HistoryRecord extends CleanReport {
+  id: string;
+  /** Items that can still be put back. */
+  restorable: number;
+  /** Cut short (Spacerise was closed, or the power went): it holds what was done until then. */
+  unfinished?: boolean;
   version: number;
   source: string;
 }
@@ -325,6 +336,20 @@ export function executeClean(
   channel.onmessage = onProgress;
   return invoke<CleanReport>("execute_clean", { planId, mode, confirmPermanent, onProgress: channel });
 }
+
+export type RestoreStatus = "restored" | "missing" | "occupied" | "failed";
+
+export interface RestoreReport {
+  restored: number;
+  failed: number;
+  bytes: number;
+  /** Something came back inside the scanned folder: the space map does not show it. */
+  scanOutdated: boolean;
+  results: { path: string; status: RestoreStatus; message: string | null }[];
+}
+
+/** Puts the items of a clean back where they were. Never overwrites anything. */
+export const restoreClean = (id: string) => invoke<RestoreReport>("restore_clean", { id });
 
 // ── Finders ───────────────────────────────────────────────────────────────────
 
@@ -401,6 +426,93 @@ export function duplicates(root: string, minSize: number, onProgress: (p: Duplic
   channel.onmessage = onProgress;
   return invoke<DuplicateReport>("duplicates", { root, minSize, onProgress: channel });
 }
+
+export interface EmptyFolder {
+  path: string;
+  /** Empty folders inside it, at any depth. */
+  folders: number;
+  modified: number | null;
+}
+
+export interface EmptyFolders {
+  root: string;
+  folders: EmptyFolder[];
+  truncated: boolean;
+}
+
+/** Topmost empty folders under `path`, or under the home folder. */
+export const emptyFolders = (path: string | null) => invoke<EmptyFolders>("empty_folders", { path });
+
+// ── DLL details ───────────────────────────────────────────────────────────────
+
+export interface LibraryInfo {
+  path: string;
+  size: number;
+  modified: number | null;
+  description: string | null;
+  company: string | null;
+  product: string | null;
+  version: string | null;
+  originalName: string | null;
+  architecture: string | null;
+  /** "embedded" only means a signature block is present, not that it is valid. */
+  signed: "embedded" | "none" | "unknown";
+  usedBy: string[];
+  ownerApp: string | null;
+  hint: "system" | "installedApp" | "development" | "unknown";
+}
+
+export const inspectLibrary = (path: string) => invoke<LibraryInfo>("inspect_library", { path });
+
+// ── Applications ──────────────────────────────────────────────────────────────
+
+export interface AppView {
+  id: string;
+  name: string;
+  version: string | null;
+  publisher: string | null;
+  path: string | null;
+  size: number;
+  dataSize: number;
+  /** A size of 0 means it could not be measured. */
+  data: { path: string; size: number }[];
+  /** Why its data is left out, when it is. */
+  dataReason?: string | null;
+  lastUsed: number | null;
+  running: boolean;
+  /** Who can remove it: Spacerise ("trash"), its own uninstaller ("system") or nobody here. */
+  removal: "trash" | "system" | "none";
+  reason: string | null;
+  /** Background services that start this app's programs. They stay when the app goes. */
+  startupItems: string[];
+}
+
+/** `reason` of an app that could be removed if it were not open (`reasons::RUNNING`). */
+export const QUIT_FIRST = "it is running: quit it first";
+
+export const listApps = () => invoke<AppView[]>("list_apps");
+export const previewUninstall = (id: string, includeData: boolean) =>
+  invoke<PlanView>("preview_uninstall", { id, includeData });
+export const openUninstaller = (id: string) => invoke<void>("open_uninstaller", { id });
+
+// ── Free-space trend and export ───────────────────────────────────────────────
+
+export interface DiskPoint {
+  time: number;
+  available: number;
+  total: number;
+}
+
+export interface DiskHistory {
+  mountPoint: string;
+  label: string;
+  points: DiskPoint[];
+}
+
+export const diskHistory = () => invoke<DiskHistory[]>("disk_history");
+
+/** Writes the content of a scanned folder as CSV; returns the number of rows. */
+export const exportScan = (id: number, path: string) => invoke<number>("export_scan", { id, path });
 
 // ── Memory ────────────────────────────────────────────────────────────────────
 

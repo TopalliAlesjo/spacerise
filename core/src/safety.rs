@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::Serialize;
 
+use crate::apps::{AppFolders, Part, Scope, is_app_location, reasons, refusal};
 use crate::inspect::{Contents, Verify, inspect, is_volume_link, protected_name};
 use crate::scan::{CancelToken, Fingerprint, Measure, NodeKind};
 
@@ -39,6 +40,9 @@ pub enum Origin {
     Rule,
     /// The user picked it (large files, old files, duplicates, the space map).
     User,
+    /// An app the user chose to uninstall, or its data. Only accepted together with the
+    /// [`Scope`] the engine worked out for that app; there is no "Force".
+    Uninstall,
 }
 
 /// Why a path was refused.
@@ -95,6 +99,11 @@ pub enum Refusal {
     UserProtected {
         /// The protected folder.
         folder: PathBuf,
+    },
+    /// An app that cannot be uninstalled, or something that is not part of it.
+    App {
+        /// Why (one of [`crate::apps::reasons`]).
+        reason: String,
     },
 }
 
@@ -156,6 +165,7 @@ impl std::fmt::Display for Refusal {
             Refusal::UserProtected { folder } => {
                 write!(f, "you protected {} in Settings", folder.display())
             }
+            Refusal::App { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -168,6 +178,8 @@ pub struct Approved {
     origin: Origin,
     forced: bool,
     measure: Measure,
+    /// The app being uninstalled, for [`Origin::Uninstall`].
+    scope: Option<Arc<Scope>>,
 }
 
 impl Approved {
@@ -191,6 +203,10 @@ impl Approved {
     pub fn measure(&self) -> Measure {
         self.measure
     }
+    /// The app being uninstalled, when this is part of one.
+    pub(crate) fn scope(&self) -> Option<&Arc<Scope>> {
+        self.scope.as_ref()
+    }
 }
 
 /// Folders and files that make up the protected list. Built per user and OS.
@@ -213,6 +229,8 @@ pub struct GuardConfig {
     /// Folders that make up the trash, checked before it is emptied (see
     /// [`crate::providers::trash_bin`]).
     pub trash: Vec<PathBuf>,
+    /// Where the apps that can be uninstalled are.
+    pub apps: AppFolders,
 }
 
 /// Credentials of command-line tools, relative to the home folder. The same on every OS.
@@ -250,6 +268,7 @@ impl GuardConfig {
             home: home.clone(),
             rule_roots: vec![std::env::temp_dir()],
             trash: crate::providers::trash_bin::locations(),
+            apps: AppFolders::detect(&home),
             ..GuardConfig::default()
         };
         let h = |p: &str| home.join(p);
@@ -294,6 +313,9 @@ impl GuardConfig {
                     "AppData/Roaming/gnupg",
                     "AppData/Roaming/gcloud",
                     "AppData/Roaming/GitHub CLI",
+                    // iPhone and iPad backups: often the only copy.
+                    "Apple/MobileSync",
+                    "AppData/Roaming/Apple Computer/MobileSync",
                     "OneDrive",
                 ]
                 .map(h),
@@ -406,7 +428,7 @@ fn canonical_or_same(path: &Path) -> PathBuf {
 
 /// Like `canonicalize`, but what does not exist (yet) keeps its name below the deepest
 /// folder that does.
-fn canonical_deep(path: &Path) -> PathBuf {
+pub(crate) fn canonical_deep(path: &Path) -> PathBuf {
     path.ancestors()
         .find_map(|above| Some((above, above.canonicalize().ok()?)))
         .and_then(|(above, real)| {
@@ -495,7 +517,7 @@ fn within(path: &Path, base: &Path) -> bool {
 }
 
 /// Whether two paths name the same location (ignoring case where the file system does).
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     within(a, b) && within(b, a)
 }
 
@@ -519,6 +541,37 @@ fn data_volume_alias(path: &Path) -> Option<PathBuf> {
 fn data_volume_alias(_path: &Path) -> Option<PathBuf> {
     None
 }
+
+/// [`data_volume_alias`] for a path that may not exist: decided by the folders above it that do.
+fn usual_name(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|above| {
+            let usual = data_volume_alias(above)?;
+            Some(usual.join(path.strip_prefix(above).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Files and folders the system or a shell runs by itself, relative to the home folder.
+/// Nothing is ever put back there: a damaged or forged clean log could plant a program.
+const RUNS_BY_ITSELF: &[&str] = &[
+    "Library/LaunchAgents",
+    "Library/Application Scripts",
+    ".config/autostart",
+    ".config/systemd",
+    ".local/share/systemd",
+    ".config/fish",
+    "AppData/Roaming/Microsoft/Windows/Start Menu",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".gitconfig",
+];
 
 /// The path to run the checks on: symlinks in parent folders resolved, the real letter case
 /// of every existing component, and the usual name for macOS data-volume paths. A symlink
@@ -596,7 +649,7 @@ fn soft_refusal(contents: &Contents, origin: Origin) -> Option<Refusal> {
     if contents.cloud_only.is_some() {
         return Some(Refusal::CloudOnly);
     }
-    (origin == Origin::User && contents.repo.is_some()).then(|| Refusal::Git {
+    (origin != Origin::Rule && contents.repo.is_some()).then(|| Refusal::Git {
         detail: "contains a git repository".into(),
     })
 }
@@ -627,6 +680,10 @@ impl SafetyGuard {
             app_data: canonical_all(&config.app_data),
             user_protected: config.user_protected.clone(),
             trash: config.trash.clone(),
+            apps: AppFolders {
+                folders: canonical_all(&config.apps.folders),
+                ..config.apps.clone()
+            },
         };
         // A root must be usable under both of its names.
         (config.rule_roots, canon.rule_roots) = config
@@ -695,11 +752,12 @@ impl SafetyGuard {
         approved: &Approved,
         compare_contents: bool,
     ) -> Result<Approved, Refusal> {
-        let fresh = self.approve_with(
+        let fresh = self.approve_scoped(
             approved.path(),
             Some(&approved.fingerprint()),
             approved.origin(),
             approved.forced(),
+            approved.scope(),
         )?;
         let changed = !same_fingerprint(&approved.fingerprint(), &fresh.fingerprint())
             || (compare_contents && !same_contents(&approved.measure, &fresh.measure));
@@ -719,8 +777,32 @@ impl SafetyGuard {
         origin: Origin,
         force: bool,
     ) -> Result<Approved, Refusal> {
+        self.approve_scoped(path, expected, origin, force, None)
+    }
+
+    /// Approves an app, or data of it, for uninstalling. Every protection applies, soft ones
+    /// included, except that the bundle may be in a system folder that holds the apps.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn approve_app(
+        &self,
+        path: &Path,
+        expected: Option<&Fingerprint>,
+        scope: &Arc<Scope>,
+    ) -> Result<Approved, Refusal> {
+        self.approve_scoped(path, expected, Origin::Uninstall, false, Some(scope))
+    }
+
+    fn approve_scoped(
+        &self,
+        path: &Path,
+        expected: Option<&Fingerprint>,
+        origin: Origin,
+        force: bool,
+        scope: Option<&Arc<Scope>>,
+    ) -> Result<Approved, Refusal> {
+        let force = force && origin != Origin::Uninstall;
         let path = normalise(path);
-        let mut soft = self.check_location(&path, origin)?;
+        let mut soft = self.check_location(&path, origin, scope.map(Arc::as_ref))?;
         let inspection = inspect(&path, &CancelToken::new()).map_err(|_| {
             if std::fs::symlink_metadata(&path).is_ok() {
                 Refusal::Unreadable {
@@ -746,6 +828,7 @@ impl SafetyGuard {
                 origin,
                 forced: force,
                 measure,
+                scope: scope.cloned(),
             }),
         }
     }
@@ -753,7 +836,22 @@ impl SafetyGuard {
     /// Checks everything about a path except what is inside it. Fast (no walk), so it can
     /// filter candidates before they are measured; it never approves anything.
     pub fn precheck(&self, path: &Path, origin: Origin) -> Result<(), Refusal> {
-        match self.check_location(&normalise(path), origin)? {
+        self.precheck_scoped(path, origin, None)
+    }
+
+    /// [`SafetyGuard::precheck`] for an app to uninstall.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn precheck_app(&self, path: &Path, scope: &Scope) -> Result<(), Refusal> {
+        self.precheck_scoped(path, Origin::Uninstall, Some(scope))
+    }
+
+    fn precheck_scoped(
+        &self,
+        path: &Path,
+        origin: Origin,
+        scope: Option<&Scope>,
+    ) -> Result<(), Refusal> {
+        match self.check_location(&normalise(path), origin, scope)? {
             Some(refusal) => Err(refusal),
             None => Ok(()),
         }
@@ -761,7 +859,12 @@ impl SafetyGuard {
 
     /// The checks on a normalised path itself. A hard refusal is an error; the first soft
     /// one is returned as a value.
-    fn check_location(&self, path: &Path, origin: Origin) -> Result<Option<Refusal>, Refusal> {
+    fn check_location(
+        &self,
+        path: &Path,
+        origin: Origin,
+        scope: Option<&Scope>,
+    ) -> Result<Option<Refusal>, Refusal> {
         let invalid = |c: Component<'_>| match c {
             Component::ParentDir | Component::CurDir => true,
             // `file.dll::$DATA` names a stream of the file on Windows.
@@ -788,9 +891,22 @@ impl SafetyGuard {
 
         // The path as given is compared with the list as configured, and the resolved
         // path with the resolved list (`/var` vs `/private/var` on macOS, for example).
-        self.check_lists(&given, &self.config)?;
-        self.check_lists(&real, &self.canon)?;
-        self.check_owner(&md)?;
+        let part = match (origin, scope) {
+            (Origin::Uninstall, Some(scope)) if !is_symlink => {
+                let places = [&self.config, &self.canon].map(|c| (&c.apps, c.home.as_path()));
+                let part = scope.part(&given, &real, places);
+                Some(part.ok_or_else(|| refusal(reasons::NOT_PART))?)
+            }
+            (Origin::Uninstall, _) => return Err(refusal(reasons::NOT_PART)),
+            _ => None,
+        };
+        let is_app = part == Some(Part::App);
+        self.check_lists(&given, &self.config, is_app)?;
+        self.check_lists(&real, &self.canon, is_app)?;
+        self.check_owner(&md).map_err(|other| match part {
+            Some(Part::App) => refusal(reasons::OTHER_OWNER),
+            _ => other,
+        })?;
         if (md.is_dir() && self.is_mount_point(&real, &md)) || (is_symlink && is_volume_link(path))
         {
             return Err(Refusal::MountPoint);
@@ -810,8 +926,38 @@ impl SafetyGuard {
             .err())
     }
 
-    /// Hard protections: never overridden.
-    fn check_lists(&self, path: &Path, config: &GuardConfig) -> Result<(), Refusal> {
+    /// Whether something may be put back at `path`, which need not exist. `real` is the same
+    /// place with links resolved. The hard protections apply as for cleaning; app data is
+    /// allowed, because that is where most cleaned caches come from.
+    pub(crate) fn check_destination(&self, path: &Path, real: &Path) -> Result<(), Refusal> {
+        for (path, config) in [(path, &self.config), (real, &self.canon)] {
+            let plain = |c: Component<'_>| match c {
+                Component::ParentDir | Component::CurDir => false,
+                Component::Normal(name) => !(cfg!(windows) && name.to_string_lossy().contains(':')),
+                _ => true,
+            };
+            if !path.is_absolute() || !path.components().all(plain) || is_magic_path(path) {
+                return Err(Refusal::InvalidPath);
+            }
+            let path = usual_name(path);
+            if RUNS_BY_ITSELF.iter().any(|p| {
+                let place = config.home.join(p);
+                within(&path, &place) || within(&place, &path)
+            }) {
+                return Err(Refusal::Protected {
+                    what: "programs there start by themselves".into(),
+                });
+            }
+            // An app that was moved to the trash can go back to the folder that holds the apps.
+            let is_app = is_app_location(&path, &config.apps.folders);
+            self.check_lists(&path, config, is_app)?;
+        }
+        Ok(())
+    }
+
+    /// Hard protections: never overridden. `is_app` is only set for the bundle of an app being
+    /// uninstalled, and lifts nothing but the folder that holds the apps.
+    fn check_lists(&self, path: &Path, config: &GuardConfig, is_app: bool) -> Result<(), Refusal> {
         {
             for key in &config.key_folders {
                 if same_path(path, key) {
@@ -848,6 +994,9 @@ impl SafetyGuard {
                     let holds_home =
                         within(&config.home, system) && !same_path(&config.home, system);
                     if holds_home && within(path, &config.home) {
+                        continue;
+                    }
+                    if is_app && config.apps.folders.iter().any(|f| same_path(f, system)) {
                         continue;
                     }
                     if within(path, system) || within(system, path) {

@@ -2,20 +2,25 @@
   import { t, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import * as api from "../lib/api";
-  import { formatBytes, formatDateTime, shortPath } from "../lib/format";
-  import { openTrash, ui } from "../lib/app.svelte";
+  import { formatBytes, formatCount, formatDateTime, shortPath } from "../lib/format";
+  import { openTrash, preview, restores, ui, undoClean } from "../lib/app.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import RestoreResult from "../components/RestoreResult.svelte";
 
   let records = $state<api.HistoryRecord[]>([]);
   let loading = $state(true);
   let error = $state("");
-  const open = new SvelteSet<number>();
+  const open = new SvelteSet<string>();
 
   $effect(() => {
+    void preview.cleans; // read again after a clean or an undo
     api
       .cleanHistory()
-      .then((r) => (records = r))
+      .then((r) => {
+        records = r;
+        error = "";
+      })
       .catch((e) => (error = api.errorMessage(e)))
       .finally(() => (loading = false));
   });
@@ -33,14 +38,28 @@
     failed: "Failed",
   };
 
-  const totalCleaned = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + r.freedBytes, 0));
+  const restoredItems = (record: api.HistoryRecord) => record.results.filter((r) => r.restored);
+
+  /** What a clean removed and was not put back since. */
+  const stillCleaned = (record: api.HistoryRecord) => Math.max(0, record.freedBytes - restoredItems(record).reduce((sum, r) => sum + r.size, 0));
+
+  const totalCleaned = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + stillCleaned(r), 0));
 
   /** Items moved to the trash still take up space until it is emptied. */
-  const usedTrash = $derived(records.some((r) => r.results.some((x) => x.outcome.status === "trashed")));
+  const usedTrash = $derived(records.some((r) => r.results.some((x) => x.outcome.status === "trashed" && !x.restored)));
 
-  function toggle(i: number) {
-    if (open.has(i)) open.delete(i);
-    else open.add(i);
+  /** Keeps the amounts in line when some entries have an Undo button. */
+  const anyUndo = $derived(records.some((r) => r.restorable > 0));
+
+  /** The button goes away when nothing is left to put back: keep the keyboard on its entry. */
+  async function undo(id: string, summary: Element | null) {
+    await undoClean(id);
+    if (document.activeElement === document.body && summary instanceof HTMLElement) summary.focus();
+  }
+
+  function toggle(id: string) {
+    if (open.has(id)) open.delete(id);
+    else open.add(id);
   }
 </script>
 
@@ -73,20 +92,36 @@
     <EmptyState icon="history" heading={t("No cleans yet.")} body={t("After your first clean, you will find here what was removed and when.")} />
   {:else}
     <ul class="card records">
-      {#each records as record, i (record.startedAt + ":" + i)}
+      {#each records as record, i (record.id + ":" + i)}
+        {@const back = restoredItems(record).length}
         <li>
-          <button class="summary" onclick={() => toggle(i)} aria-expanded={open.has(i)}>
-            <span class="when">{formatDateTime(record.startedAt)}</span>
-            <span class="badge {record.mode === 'permanent' ? 'caution' : 'neutral'}">{t(MODE_LABEL[record.mode])}</span>
-            <span class="muted info">{tn(record.cleaned, "{count} item", "{count} items", { count: record.cleaned })}{record.failed ? ` · ${tn(record.failed, "{count} failed", "{count} items failed", { count: record.failed })}` : ""} · {tb(record.source)}</span>
-            <span class="amount">{formatBytes(record.freedBytes)}</span>
-          </button>
-          {#if open.has(i)}
+          <div class="entry" class:with-undo={anyUndo}>
+            <button class="summary" onclick={() => toggle(record.id)} aria-expanded={open.has(record.id)}>
+              <span class="when">{formatDateTime(record.startedAt)}</span>
+              <span class="badges"><span class="badge {record.mode === 'permanent' ? 'caution' : 'neutral'}">{t(MODE_LABEL[record.mode])}</span>{#if record.unfinished}<span class="badge review">{t("Interrupted")}</span>{/if}</span>
+              <span class="muted info">{tn(record.cleaned, "{count} item", "{count} items", { count: record.cleaned })}{record.failed ? ` · ${tn(record.failed, "{count} failed", "{count} items failed", { count: record.failed })}` : ""}{back ? ` · ${tn(back, "{count} item put back", "{count} items put back", { count: formatCount(back) })}` : ""} · {tb(record.source)}</span>
+              <span class="amount">{formatBytes(stillCleaned(record))}</span>
+            </button>
+            {#if record.restorable > 0}
+              <button
+                class="btn small undo"
+                aria-disabled={restores[record.id]?.running}
+                title={tn(record.restorable, "Puts {count} item back where it was", "Puts {count} items back where they were", { count: formatCount(record.restorable) })}
+                onclick={(e) => undo(record.id, e.currentTarget.previousElementSibling)}
+              >
+                <Icon name="undo" size={14} />
+                {t("Undo clean")}
+              </button>
+            {/if}
+          </div>
+          {#if restores[record.id]}<div class="restore"><RestoreResult restore={restores[record.id]} /></div>{/if}
+          {#if open.has(record.id)}
+            {#if record.unfinished}<p class="muted small cut">{t("Spacerise stopped before this clean ended. This is what it had done until then.")}</p>{/if}
             <ul class="items">
               {#each record.results as r, j (j)}
                 <li>
                   <span class="mono path">{shortPath(r.label, ui.home)}</span>
-                  <span class="muted small">{r.partlyFreed > 0 ? t("Partly removed") : t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
+                  <span class="muted small">{r.restored ? t("Put back") : r.partlyFreed > 0 ? t("Partly removed") : t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
                   <span class="small">{formatBytes(r.partlyFreed || r.size)}</span>
                 </li>
               {/each}
@@ -153,9 +188,28 @@
     border-top: 1px solid var(--border);
   }
 
+  .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .entry.with-undo {
+    grid-template-columns: minmax(0, 1fr) 152px;
+  }
+
+  .undo {
+    justify-self: end;
+    margin-right: 16px;
+  }
+
+  .restore {
+    padding: 0 16px 10px;
+  }
+
   .summary {
     display: grid;
-    grid-template-columns: 190px auto 1fr auto;
+    grid-template-columns: 170px auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 12px;
     width: 100%;
@@ -163,6 +217,11 @@
     border: 0;
     background: none;
     text-align: left;
+  }
+
+  .summary:focus-visible {
+    outline-offset: -2px;
+    border-radius: 8px;
   }
 
   .summary:hover {
@@ -175,11 +234,20 @@
       gap: 4px 12px;
     }
 
+    .entry.with-undo {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .undo {
+      justify-self: start;
+      margin: 0 16px 10px;
+    }
+
     .summary .when {
       grid-area: 1 / 1 / 2 / 3;
     }
 
-    .summary .badge {
+    .summary .badges {
       grid-area: 2 / 1;
     }
 
@@ -195,6 +263,17 @@
   .amount {
     font-weight: 700;
     font-variant-numeric: tabular-nums;
+  }
+
+  .badges {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .cut {
+    margin: 0 16px 8px;
   }
 
   .items {

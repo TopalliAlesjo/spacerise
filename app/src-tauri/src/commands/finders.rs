@@ -49,7 +49,7 @@ pub async fn large_files(
         Some(tree) => tree,
         None => {
             let home = spacerise_core::paths::home_dir().ok_or("no home folder")?;
-            let cancel = state.begin_operation();
+            let cancel = state.begin_operation()?;
             let tree = tauri::async_runtime::spawn_blocking(move || {
                 scan(&ScanOptions::new(home), &cancel, |p| {
                     let _ = on_progress.send(p.clone());
@@ -78,7 +78,7 @@ pub async fn old_files(
     months: u32,
     min_size: u64,
 ) -> CmdResult<FoundFiles> {
-    let cancel = state.begin_operation();
+    let cancel = state.begin_operation()?;
     let roots = default_old_roots();
     let search = roots.clone();
     let files = tauri::async_runtime::spawn_blocking(move || {
@@ -104,7 +104,7 @@ pub async fn duplicates(
     min_size: u64,
     on_progress: Channel<DuplicateProgress>,
 ) -> CmdResult<DuplicateReport> {
-    let cancel = state.begin_operation();
+    let cancel = state.begin_operation()?;
     tauri::async_runtime::spawn_blocking(move || {
         let options = DuplicateOptions { root, min_size };
         find_duplicates(&options, &cancel, |p| {

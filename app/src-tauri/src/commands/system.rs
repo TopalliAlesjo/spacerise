@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
+use spacerise_core::analyze::now_secs;
+use spacerise_core::disk_history::{DiskHistory, DiskTrend};
 use spacerise_core::disks::DiskInfo;
 use spacerise_core::permissions::{AccessStatus, FULL_DISK_ACCESS_SETTINGS_URL};
+use spacerise_core::settings::Settings;
 use spacerise_core::{EngineInfo, paths};
 
 use super::{CmdResult, err};
@@ -16,12 +19,32 @@ pub fn engine_info() -> EngineInfo {
     spacerise_core::engine_info()
 }
 
-/// Mounted disks with total, used and free space.
+/// Mounted disks with total, used and free space. Notes the free space for the trend, unless
+/// the user turned the history off.
 #[tauri::command]
 pub async fn list_disks() -> CmdResult<Vec<DiskInfo>> {
-    tauri::async_runtime::spawn_blocking(spacerise_core::disks::list_disks)
-        .await
-        .map_err(err)
+    tauri::async_runtime::spawn_blocking(|| {
+        let disks = spacerise_core::disks::list_disks();
+        if Settings::load().map_or(true, |s| s.keep_scan_history)
+            && let Some(history) = DiskHistory::open_default()
+            && let Err(e) = history.record(&disks, now_secs())
+        {
+            eprintln!("could not write the disk history: {e}");
+        }
+        disks
+    })
+    .await
+    .map_err(err)
+}
+
+/// Free space of each disk over time.
+#[tauri::command]
+pub async fn disk_history() -> CmdResult<Vec<DiskTrend>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        DiskHistory::open_default().map_or_else(Vec::new, |h| h.load())
+    })
+    .await
+    .map_err(err)
 }
 
 /// Well-known folders the UI offers as quick scan targets.

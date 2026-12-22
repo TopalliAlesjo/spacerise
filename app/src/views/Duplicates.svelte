@@ -3,9 +3,12 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import VerifyBadge from "../components/VerifyBadge.svelte";
+  import LibraryDetails from "../components/LibraryDetails.svelte";
+  import WhoUsesButton from "../components/WhoUsesButton.svelte";
   import type * as api from "../lib/api";
-  import { formatBytes, formatCount, formatDate, formatDuration, shortPath } from "../lib/format";
+  import { folderName, formatBytes, formatCount, formatDate, formatDuration, shortPath } from "../lib/format";
   import { revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
   import { duplicateFinder, duplicateOptions as options, findDuplicates } from "../lib/finders.svelte";
   import { needsVerify } from "../lib/verify";
@@ -30,6 +33,14 @@
         if (!needsVerify(f.path)) selected.add(f.path);
       });
     }
+  }
+
+  /** DLL files whose details are open. */
+  const detailed = new SvelteSet<string>();
+
+  function toggleDetails(path: string) {
+    if (detailed.has(path)) detailed.delete(path);
+    else detailed.add(path);
   }
 
   function toggle(path: string) {
@@ -68,7 +79,7 @@
   </header>
 
   <div class="controls">
-    <span class="mono root" title={options.root}>{shortPath(options.root, ui.home) || "—"}</span>
+    <span class="mono root" title={options.root}>{folderName(options.root, ui.home) || "—"}</span>
     <button class="btn small" onclick={choose} disabled={running}><Icon name="folder" size={14} /> {t("Change…")}</button>
     <label>
       {t("Larger than")}
@@ -79,11 +90,9 @@
         <option value={100e6}>100 MB</option>
       </select>
     </label>
-    {#if running}
-      <button class="btn" onclick={duplicateFinder.cancel}>{t("Cancel")}</button>
-    {:else}
-      <button class="btn primary" onclick={findDuplicates} disabled={!options.root}>{t("Find duplicates")}</button>
-    {/if}
+    <button class="btn" class:primary={!running} onclick={() => (running ? duplicateFinder.cancel() : findDuplicates())} disabled={!options.root}>
+      {running ? t("Cancel") : t("Find duplicates")}
+    </button>
   </div>
 
   {#if running}<p class="muted">{progress ? progressText(progress) : t("Starting…")}</p>{/if}
@@ -117,7 +126,10 @@
                   {/if}
                   <span class="file">
                     <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
-                    {#if needsVerify(file.path)}<VerifyBadge />{/if}
+                    {#if needsVerify(file.path)}
+                      <VerifyBadge />
+                      <WhoUsesButton path={file.path} open={detailed.has(file.path)} controls="dll-{group.hash}-{i}" onToggle={() => toggleDetails(file.path)} />
+                    {/if}
                   </span>
                   {#if i === 0}<span class="badge safe">{t("oldest")}</span>{/if}
                   <span class="muted small">{formatDate(file.mtime)}</span>
@@ -125,6 +137,9 @@
                     <Icon name="reveal" size={14} />
                   </button>
                 </li>
+                {#if detailed.has(file.path)}
+                  <li><LibraryDetails paths={[file.path]} id="dll-{group.hash}-{i}" /></li>
+                {/if}
               {/each}
             </ul>
           </section>
@@ -227,6 +242,11 @@
 
   .group li:hover {
     background: var(--surface-2);
+  }
+
+  .group li > :global(.details) {
+    flex: 1;
+    min-width: 0;
   }
 
   .no-check {

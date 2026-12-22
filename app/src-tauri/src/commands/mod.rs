@@ -2,12 +2,15 @@
 //!
 //! Errors are returned as plain strings: the frontend only displays them.
 
+pub mod apps;
 pub mod clean;
 pub mod finders;
 pub mod memory;
+pub mod restore;
 pub mod scan;
 pub mod settings;
 pub mod system;
+pub mod verify;
 
 /// Result type of every command.
 pub type CmdResult<T> = Result<T, String>;

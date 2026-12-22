@@ -40,6 +40,13 @@ exclude = ["DiagnosticReports"]
 min_age_days = 7                         # only items not modified for a week
 ```
 
+One folder in the middle may be a wildcard instead, for apps with a folder per version or
+profile. It cannot be the first folder, and the last segment must then be an exact name:
+
+```toml
+paths = ["{localappdata}/Example/User Data/Profile */Cache"]
+```
+
 **A folder inside projects**, found by name next to a marker file:
 
 ```toml

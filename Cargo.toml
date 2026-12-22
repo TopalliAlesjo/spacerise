@@ -4,19 +4,22 @@ members = ["core", "cli", "app/src-tauri"]
 default-members = ["core", "cli"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/TopalliAlesjo/spacerise"
 authors = ["Spacerise contributors"]
 
 [workspace.dependencies]
-spacerise-core = { path = "core", version = "0.4.0" }
+spacerise-core = { path = "core", version = "0.5.0" }
 anyhow = "1"
 blake3 = "1.8"
 directories = "6"
 ignore = "0.4.35"
-plist = "1.10"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+# The event reader behind this feature is what lets nesting be limited while a file is read. Its
+# authors ask for a `~` version with it.
+plist = { version = "~1.10.5", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 rayon = "1.12"
 regex = "1"
 rustix = { version = "1.1", features = ["fs"] }

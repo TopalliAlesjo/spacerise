@@ -2,6 +2,8 @@
 // so results and selection are still there when the user leaves a page and comes back.
 import { SvelteSet } from "svelte/reactivity";
 import * as api from "./api";
+import { scanState } from "./app.svelte";
+import { cancelTask, runTask, whenFree } from "./tasks.svelte";
 
 function createFinder<Result, Progress>() {
   const state = $state({
@@ -13,6 +15,8 @@ function createFinder<Result, Progress>() {
   const selected = new SvelteSet<string>();
   // Results of a search that was cancelled or replaced are ignored.
   let generation = 0;
+  /** Whether the search under way is one the engine would stop for another. */
+  let exclusive = true;
 
   function reset() {
     generation++;
@@ -28,14 +32,17 @@ function createFinder<Result, Progress>() {
     selected,
     /** Forgets the results, for example because a clean made them out of date. */
     reset,
-    async run(search: (onProgress: (p: Progress) => void) => Promise<Result>) {
+    async run(search: (onProgress: (p: Progress) => void) => Promise<Result>, stopsOthers = true) {
       reset();
+      exclusive = stopsOthers;
       const mine = generation;
       state.running = true;
       try {
-        const result = await search((p) => {
-          if (mine === generation) state.progress = p;
-        });
+        const start = () =>
+          search((p) => {
+            if (mine === generation) state.progress = p;
+          });
+        const result = await (exclusive ? runTask("search", start) : start());
         if (mine === generation) state.result = result;
       } catch (e) {
         const message = api.errorMessage(e);
@@ -46,19 +53,27 @@ function createFinder<Result, Progress>() {
     },
     async cancel() {
       reset();
-      await api.cancelOperation();
+      if (exclusive) await cancelTask();
     },
   };
 }
 
-export type FilesTab = "large" | "old";
+export type FilesTab = "large" | "old" | "empty";
 
 export const filesOptions = $state({
   tab: "large" as FilesTab,
   minLarge: 500e6,
   onlyType: null as api.FileType | null,
   months: 6,
+  /** Where to look for empty folders; null is the home folder. */
+  emptyRoot: null as string | null,
 });
+
+export const emptyFinder = createFinder<api.EmptyFolders, never>();
+
+export function findEmptyFolders() {
+  whenFree(() => emptyFinder.run(() => api.emptyFolders(filesOptions.emptyRoot)));
+}
 
 /** One finder per tab, so a search always lands under the tab that started it. */
 export const fileFinders = {
@@ -66,11 +81,13 @@ export const fileFinders = {
   old: createFinder<api.FoundFiles, api.ScanProgress>(),
 };
 
-export function findFiles(tab: FilesTab) {
+export function findFiles(tab: "large" | "old") {
   const { minLarge, onlyType, months } = filesOptions;
-  return fileFinders[tab].run((onProgress) =>
-    tab === "large" ? api.largeFiles(minLarge, 500, onlyType, onProgress) : api.oldFiles(months, 1e6),
-  );
+  if (tab === "old") return whenFree(() => fileFinders.old.run(() => api.oldFiles(months, 1e6)));
+  const search = (onProgress: (p: api.ScanProgress) => void) => api.largeFiles(minLarge, 500, onlyType, onProgress);
+  // With a finished scan this only reads its results, so it stops nothing.
+  if (scanState.summary) fileFinders.large.run(search, false);
+  else whenFree(() => fileFinders.large.run(search));
 }
 
 export const duplicateOptions = $state({ root: "", minSize: 1e6 });
@@ -78,12 +95,13 @@ export const duplicateFinder = createFinder<api.DuplicateReport, api.DuplicatePr
 
 export function findDuplicates() {
   const { root, minSize } = duplicateOptions;
-  return duplicateFinder.run((onProgress) => api.duplicates(root, minSize, onProgress));
+  whenFree(() => duplicateFinder.run((onProgress) => api.duplicates(root, minSize, onProgress)));
 }
 
 /** After a clean, none of these results match the disk any more. */
 export function resetFinders() {
   fileFinders.large.reset();
   fileFinders.old.reset();
+  emptyFinder.reset();
   duplicateFinder.reset();
 }

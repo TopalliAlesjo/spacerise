@@ -10,13 +10,16 @@
     formatCount,
     formatDate,
     formatDuration,
+    baseName,
     formatSignedBytes,
     middleEllipsis,
     shortPath,
   } from "../lib/format";
-  import { cancelScan, notice, preview, revealLabel, scanState, showInFileManager, startScan, ui } from "../lib/app.svelte";
+  import { cancelScan, notice, preview, revealLabel, scanState, showInFileManager, startScan, ui, exportFolder, exporting } from "../lib/app.svelte";
   import { needsVerify } from "../lib/verify";
+  import { SvelteSet } from "svelte/reactivity";
   import VerifyBadge from "../components/VerifyBadge.svelte";
+  import LibraryDetails from "../components/LibraryDetails.svelte";
 
   let { onRemove }: { onRemove?: (path: string) => void } = $props();
 
@@ -150,6 +153,31 @@
   /** DLL files are shown but never offered for removal. */
   const toVerify = (node: api.NodeView) => node.kind !== "dir" && needsVerify(node.name);
 
+  /** DLL files whose details are open in the list. */
+  const detailed = new SvelteSet<number>();
+  const detailPaths = $state<Record<number, string>>({});
+
+  async function toggleDetails(node: api.NodeView) {
+    if (detailed.has(node.id)) {
+      detailed.delete(node.id);
+      return;
+    }
+    try {
+      detailPaths[node.id] = await api.nodePath(node.id);
+      detailed.add(node.id);
+    } catch (e) {
+      notice.error = api.errorMessage(e);
+    }
+  }
+
+  // Ids belong to one scan: another scan starts with nothing open and no old export note.
+  $effect(() => {
+    if (scanState.status !== "scanning") return;
+    detailed.clear();
+    exporting.done = null;
+    exporting.error = "";
+  });
+
   async function remove(node: api.NodeView) {
     try {
       onRemove?.(await api.nodePath(node.id));
@@ -182,6 +210,25 @@
 </script>
 
 <svelte:window onkeydown={onWindowKeydown} />
+
+{#snippet whoUses(node: api.NodeView)}
+  <button
+    class="btn small ghost"
+    title={t("Who uses it?")}
+    aria-label="{t('Who uses it?')} {node.name}"
+    aria-expanded={detailed.has(node.id)}
+    aria-controls={detailed.has(node.id) ? `dll-${node.id}` : undefined}
+    onclick={() => toggleDetails(node)}
+  >
+    <Icon name="question" size={14} />
+  </button>
+{/snippet}
+
+{#snippet dllDetails(node: api.NodeView)}
+  {#if detailed.has(node.id)}
+    <li class="dll-details"><LibraryDetails paths={[detailPaths[node.id]]} id="dll-{node.id}" /></li>
+  {/if}
+{/snippet}
 
 {#if scanState.status === "scanning"}
   <section class="center">
@@ -249,9 +296,37 @@
             {t(Math.abs(delta) < 1e6 ? "No real change since {when}" : "{delta} since {when}", { delta: formatSignedBytes(delta), when: formatAgo(summary.changes.since) })}
           </button>
         {/if}
+        {#if listing}
+          {@const shown = listing.node}
+          <button
+            class="btn small"
+            aria-disabled={exporting.running}
+            title={t("Save the content of {name} as a table", { name: shown.name })}
+            onclick={() => exportFolder(shown.id, shown.name)}
+          >
+            <Icon name="export" size={14} />
+            {exporting.running ? t("Exporting…") : t("Export CSV…")}
+          </button>
+        {/if}
         <button class="btn" onclick={() => startScan(summary.rootPath)}>{t("Rescan")}</button>
       </div>
     </header>
+
+    {#if exporting.done}
+      {@const saved = exporting.done}
+      <p class="export-note" role="status">
+        <Icon name="check" size={14} />
+        <span class="export-text">{tn(saved.rows, "{count} row saved in {name}", "{count} rows saved in {name}", { count: formatCount(saved.rows), name: baseName(saved.path) })}</span>
+        <button class="btn small ghost" onclick={() => showInFileManager(saved.path)}>{revealLabel()}</button>
+        <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (exporting.done = null)}><Icon name="x" size={14} /></button>
+      </p>
+    {:else if exporting.error}
+      <p class="export-note failed" role="alert">
+        <Icon name="alert" size={14} />
+        <span class="export-text">{t("Could not export: {error}", { error: tb(exporting.error) })}</span>
+        <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (exporting.error = "")}><Icon name="x" size={14} /></button>
+      </p>
+    {/if}
 
     {#if showChanges && summary.changes}
       {@const changes = summary.changes}
@@ -301,8 +376,11 @@
       </div>
     {/if}
 
-    {#if summary.permissionDenied > 0 || summary.stats.cloudOnly > 0}
+    {#if summary.permissionDenied > 0 || summary.stats.cloudOnly > 0 || scanState.outdated}
       <div class="notes">
+        {#if scanState.outdated}
+          <span class="note"><Icon name="undo" size={14} /> {t("Items you put back are not shown here until you scan again")}</span>
+        {/if}
         {#if summary.permissionDenied > 0}
           <span class="note warn"><Icon name="lock" size={14} /> {tn(summary.permissionDenied, "{count} item could not be read and is not counted", "{count} items could not be read and are not counted", { count: formatCount(summary.permissionDenied) })}</span>
         {/if}
@@ -378,7 +456,7 @@
                       <span class="name">{hit.name}</span>
                       <span class="where muted">{middleEllipsis(matchFolder(hit), 48)}</span>
                     </span>
-                    {#if toVerify(hit)}<VerifyBadge />{/if}
+                    {#if toVerify(hit)}<VerifyBadge compact />{/if}
                     <span class="meta">
                       <span class="size">{formatBytes(hit.size)}</span>
                       <span class="share">
@@ -390,6 +468,7 @@
                     </span>
                   </button>
                   <div class="row-actions">
+                    {#if toVerify(hit)}{@render whoUses(hit)}{/if}
                     <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {hit.name}" onclick={() => showInFileManager(hit.path)}>
                       <Icon name="reveal" size={14} />
                     </button>
@@ -400,6 +479,7 @@
                     {/if}
                   </div>
                 </li>
+                {@render dllDetails(hit)}
               {/each}
             </ul>
           {:else}
@@ -415,7 +495,7 @@
                   <span class="icon"><Icon name={child.kind === "dir" ? "folder" : "file"} size={16} /></span>
                   <span class="name-wrap">
                     <span class="name">{child.name}</span>
-                    {#if toVerify(child)}<VerifyBadge />{/if}
+                    {#if toVerify(child)}<VerifyBadge compact />{/if}
                     {#if child.cloudOnly}<span class="badge neutral" title={t("Stored in the cloud, not on this disk")}>{t("cloud")}</span>{/if}
                     {#if child.mountPoint}<span class="badge neutral" title={t("Another disk mounted here; not scanned")}>{t("other disk")}</span>{/if}
                     {#if child.incomplete}<span class="badge review" title={t("Some items could not be read")}>{t("partial")}</span>{/if}
@@ -432,6 +512,7 @@
                   </span>
                 </button>
                 <div class="row-actions">
+                  {#if toVerify(child)}{@render whoUses(child)}{/if}
                   <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {child.name}" onclick={() => reveal(child)}>
                     <Icon name="reveal" size={14} />
                   </button>
@@ -442,6 +523,7 @@
                   {/if}
                 </div>
               </li>
+              {@render dllDetails(child)}
             {/each}
             {#if listing.omittedCount > 0}
               <li class="omitted muted">
@@ -695,6 +777,7 @@
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
+    container-type: inline-size;
   }
 
   .list-head {
@@ -710,7 +793,7 @@
     list-style: none;
     margin: 0;
     padding: 4px;
-    overflow-y: auto;
+    overflow: hidden auto;
   }
 
   li {
@@ -748,7 +831,7 @@
 
   .name-wrap {
     flex: 1;
-    min-width: 0;
+    min-width: 96px;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -776,6 +859,18 @@
   .size {
     text-align: right;
     font-weight: 600;
+  }
+
+  /* In a narrow list the name comes first: size and date go one above the other. */
+  @container (max-width: 520px) {
+    .meta {
+      grid-template-columns: 74px;
+      gap: 0;
+    }
+
+    .share {
+      display: none;
+    }
   }
 
   .share {
@@ -813,6 +908,33 @@
   li:focus-within .row-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .dll-details > :global(.details) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .dll-details:hover {
+    background: none;
+  }
+
+  .export-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--safe);
+  }
+
+  .export-note.failed {
+    color: var(--danger);
+  }
+
+  .export-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .omitted {

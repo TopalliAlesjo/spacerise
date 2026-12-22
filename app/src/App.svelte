@@ -1,8 +1,9 @@
 <script lang="ts">
   import { t, tb } from "./lib/i18n.svelte";
-  import Sidebar, { type NavItem } from "./components/Sidebar.svelte";
+  import Sidebar from "./components/Sidebar.svelte";
   import Overview from "./views/Overview.svelte";
   import ScanView from "./views/ScanView.svelte";
+  import Applications from "./views/Applications.svelte";
   import SmartClean from "./views/SmartClean.svelte";
   import History from "./views/History.svelte";
   import Files from "./views/Files.svelte";
@@ -11,19 +12,14 @@
   import Settings from "./views/Settings.svelte";
   import CleanPreview from "./components/CleanPreview.svelte";
   import Onboarding from "./components/Onboarding.svelte";
+  import Palette from "./components/Palette.svelte";
+  import LibraryLookup from "./components/LibraryLookup.svelte";
+  import StopQuestion from "./components/StopQuestion.svelte";
   import { engineInfo, userFolders } from "./lib/api";
-  import { cleanFinished, closePreview, notice, preview, restoreScan, reviewItems, reviewPaths, ui } from "./lib/app.svelte";
-
-  const items: NavItem[] = [
-    { view: "overview", label: "Overview", icon: "disk" },
-    { view: "scan", label: "Space map", icon: "scan" },
-    { view: "clean", label: "Smart Clean", icon: "sparkles" },
-    { view: "large", label: "Large & old files", icon: "file" },
-    { view: "duplicates", label: "Duplicates", icon: "copy" },
-    { view: "memory", label: "Memory", icon: "memory" },
-    { view: "history", label: "History", icon: "history" },
-    { view: "settings", label: "Settings", icon: "settings" },
-  ];
+  import { cleanFinished, closePreview, notice, PAGES, preview, restoreScan, reviewItems, reviewPaths, ui } from "./lib/app.svelte";
+  import { lookup } from "./lib/commands.svelte";
+  import { keepFocus } from "./lib/focus";
+  import { tasks } from "./lib/tasks.svelte";
 
   let onboarded = $state(localStorage.getItem("onboarded") === "1");
 
@@ -31,6 +27,38 @@
     localStorage.setItem("onboarded", "1");
     onboarded = true;
   }
+
+  let paletteOpen = $state(false);
+  let main = $state<HTMLElement>();
+
+  function openPalette() {
+    // Never over another dialog: a review or a question comes first.
+    if (!document.querySelector("dialog[open]")) paletteOpen = true;
+  }
+
+  function paletteClosed(navigated: boolean) {
+    paletteOpen = false;
+    // On a new page the keyboard starts from its content; otherwise focus is already back.
+    if (navigated) main?.focus();
+  }
+
+  /** Cmd/Ctrl+K opens quick actions, Cmd/Ctrl+1 to 9 the pages. */
+  function onKeydown(e: KeyboardEvent) {
+    const mod = ui.os === "macos" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.shiftKey || e.defaultPrevented) return;
+    if (e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openPalette();
+      return;
+    }
+    const page = PAGES[Number(/^Digit([1-9])$/.exec(e.code)?.[1]) - 1];
+    if (page && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      ui.view = page.view;
+    }
+  }
+
+  $effect(keepFocus);
 
   // An error about something on one page means nothing on the next.
   $effect(() => {
@@ -52,15 +80,19 @@
   });
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <div class="shell">
-  <Sidebar {items} />
-  <main>
+  <Sidebar onQuickActions={openPalette} />
+  <main bind:this={main} tabindex="-1">
     {#if ui.view === "overview"}
       <Overview />
     {:else if ui.view === "scan"}
       <ScanView onRemove={(path) => reviewPaths([path])} />
     {:else if ui.view === "clean"}
       <SmartClean onReview={(items) => reviewItems(items.map((i) => i.id))} />
+    {:else if ui.view === "apps"}
+      <Applications />
     {:else if ui.view === "large"}
       <Files />
     {:else if ui.view === "duplicates"}
@@ -68,7 +100,7 @@
     {:else if ui.view === "memory"}
       <Memory />
     {:else if ui.view === "history"}
-      {#key preview.cleans}<History />{/key}
+      <History />
     {:else if ui.view === "settings"}
       <Settings />
     {/if}
@@ -85,9 +117,12 @@
   {#if !onboarded && ui.os}
     <Onboarding os={ui.os} onDone={finishOnboarding} />
   {/if}
+  {#if paletteOpen}<Palette onClose={paletteClosed} />{/if}
   {#if preview.plan}
     <CleanPreview plan={preview.plan} onClose={closePreview} onDone={cleanFinished} />
   {/if}
+  {#if lookup.path}<LibraryLookup path={lookup.path} onClose={() => (lookup.path = "")} />{/if}
+  {#if tasks.waiting}<StopQuestion />{/if}
 </div>
 
 <style>
@@ -116,5 +151,9 @@
     flex: 1;
     min-width: 0;
     overflow-y: auto;
+  }
+
+  main:focus {
+    outline: none;
   }
 </style>

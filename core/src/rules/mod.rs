@@ -134,7 +134,8 @@ pub struct Rule {
     /// Risk level.
     pub risk: Risk,
     /// Locations to clean. Must start with a variable such as `{home}` or `{cache}`.
-    /// The last segment may use `*` and `?`; each match becomes one item.
+    /// The last segment may use `*` and `?`; each match becomes one item. Instead of the
+    /// last one, one folder in the middle may (`{cache}/Vendor/*/caches`), never the first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
     /// Name patterns to leave out of `paths` wildcard matches.
@@ -277,12 +278,17 @@ fn validate_path(path: &str) -> std::result::Result<(), String> {
     if segments.iter().any(|s| *s == ".." || *s == ".") {
         return Err(format!("`.` and `..` are not allowed in {path:?}"));
     }
-    if let Some((_, parents)) = segments.split_last()
-        && parents.iter().any(|s| glob::has_wildcard(s))
-    {
-        return Err(format!(
-            "wildcards are only allowed in the last segment of {path:?}"
-        ));
+    if let Some((last, parents)) = segments.split_last() {
+        let mut wild = (0..parents.len()).filter(|i| glob::has_wildcard(parents[*i]));
+        if let Some(first) = wild.next() {
+            // `{home}/*/x` would look into every folder; what goes must have an exact name.
+            if first == 0 || wild.next().is_some() || glob::has_wildcard(last) {
+                return Err(format!(
+                    "{path:?}: wildcards are allowed in the last segment, or in one folder \
+                     after the first when the last segment is an exact name"
+                ));
+            }
+        }
     }
     if segments.is_empty() {
         return Err(format!(
@@ -466,6 +472,40 @@ impl PathVars {
             .all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
         clean.then_some(path)
     }
+
+    /// Like [`PathVars::expand`], but a wildcard folder in the middle of the pattern is
+    /// replaced by each folder that matches it and none of `exclude`. Links are not followed.
+    /// The last segment is left as written.
+    pub fn expand_folders(&self, pattern: &str, exclude: &[String]) -> Vec<PathBuf> {
+        let Some((var, tail)) = pattern.split_once('}') else {
+            return Vec::new();
+        };
+        let segments: Vec<&str> = tail.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+        let parents = segments.len().saturating_sub(1);
+        let Some(at) = segments[..parents]
+            .iter()
+            .position(|s| glob::has_wildcard(s))
+        else {
+            return self.expand(pattern).into_iter().collect();
+        };
+        let below = segments[at + 1..].join("/");
+        let Some(base) = self.expand(&format!("{var}}}/{}", segments[..at].join("/"))) else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(base) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                glob::matches(segments[at], &name)
+                    && !exclude.iter().any(|x| glob::matches(x, &name))
+            })
+            .map(|e| e.path().join(&below))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -541,6 +581,9 @@ mod tests {
             "{home}/../other",
             "{nope}/x",
             "{home}/*/deep",
+            "{home}/a/*/b/*/c",
+            "{home}/a/*/b*",
+            "{home}/a/*/../c",
             "{home}",
         ] {
             let text = format!(
@@ -594,6 +637,39 @@ mod tests {
             Some(PathBuf::from("/home/me/.npm/_cacache"))
         );
         assert_eq!(vars.expand("{cache}/x"), None);
+    }
+
+    #[test]
+    fn one_folder_in_the_middle_may_be_a_wildcard() {
+        let text = |path: &str| {
+            format!(
+                "[[rule]]\nid = \"t.a\"\nname = \"A\"\ndescription = \"d\"\ncategory = \"logs\"\nrisk = \"safe\"\npaths = [{path:?}]\n"
+            )
+        };
+        let pattern = "{home}/Browser/Profile */Cache";
+        assert!(parse_rules("t", &text(pattern)).is_ok());
+
+        let dir = tempfile::tempdir().unwrap();
+        for d in ["Profile 1", "Profile 2", "Profile Keep", "Default"] {
+            std::fs::create_dir_all(dir.path().join("Browser").join(d)).unwrap();
+        }
+        std::fs::write(dir.path().join("Browser/Profile file"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("Browser/Profile link")).unwrap();
+        let mut vars = PathVars::default();
+        vars.set("home", dir.path());
+        let mut found = vars.expand_folders(pattern, &["*Keep".into()]);
+        found.sort();
+        let base = dir.path().join("Browser");
+        assert_eq!(
+            found,
+            vec![base.join("Profile 1/Cache"), base.join("Profile 2/Cache")]
+        );
+        assert_eq!(
+            vars.expand_folders("{home}/x/*", &[]),
+            vec![dir.path().join("x/*")]
+        );
+        assert!(vars.expand_folders("{cache}/a/*/b", &[]).is_empty());
     }
 
     #[test]

@@ -323,8 +323,14 @@ impl Sandbox {
 
     /// Runs with an output nobody reads, like `| head` after it has seen enough.
     fn run_closed(&self, args: &[&str]) -> Ran {
-        let (reader, writer) = std::io::pipe().unwrap();
+        use std::io::Write;
+        let (reader, mut writer) = std::io::pipe().unwrap();
         drop(reader);
+        // On macOS a program started by another test at the same moment can inherit the reading
+        // end. Wait until it is gone, or the output would not be closed yet.
+        while writer.write(b"x").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let child = self
             .command(args)
             .stdout(writer)
@@ -949,5 +955,196 @@ esac
         let items = startup(&["list", "--json"]).json();
         assert_eq!(items[0]["id"], id);
         assert_eq!(items[0]["enabled"], enabled, "after {action}");
+    }
+}
+
+/// Puts a clean in the log that moved `file` to a trash folder that is not one.
+fn log_clean(s: &Sandbox, file: &Path, trashed: serde_json::Value) {
+    let record = serde_json::json!({
+        "version": 1, "source": "cli", "mode": "trash", "startedAt": 5, "durationMs": 1,
+        "freedBytes": 3, "cleaned": 1, "skipped": 0, "failed": 0,
+        "results": [{
+            "label": file, "path": file, "size": 3, "ruleId": "user",
+            "outcome": {"status": "trashed"}, "trashed": trashed,
+        }],
+    });
+    fs::create_dir_all(s.path("data")).unwrap();
+    fs::write(s.path("data/clean-log.jsonl"), format!("{record}\n")).unwrap();
+}
+
+#[test]
+fn undo_explains_what_cannot_be_undone() {
+    let s = Sandbox::new();
+    let nothing = s.run(&["undo", "--yes"]);
+    assert_eq!(nothing.code, Some(1));
+    assert!(nothing.err.contains("no cleans yet"), "{}", nothing.err);
+
+    write(&s.path("work/a.bin"), 10);
+    let removed = s.run(&["remove", "a.bin", "--permanent", "--yes", "--json"]);
+    assert_eq!(removed.code, Some(0), "{}", removed.err);
+    // Nothing to offer an undo for, but the log still names the clean.
+    assert_eq!(removed.json()["report"]["id"], serde_json::Value::Null);
+    let history = s.run(&["history", "--json"]).json();
+    let id = history[0]["id"].as_str().unwrap().to_string();
+    assert_eq!((id.len(), &history[0]["restorable"]), (16, &0.into()));
+    assert!(s.run(&["history"]).out.contains(&id));
+    for args in [vec!["undo", "--yes"], vec!["undo", &id[..6], "--yes"]] {
+        let undo = s.run(&args);
+        assert_eq!(undo.code, Some(1));
+        assert!(undo.err.contains("deleted permanently"), "{}", undo.err);
+    }
+    let unknown = s.run(&["undo", "zzzz", "--yes"]);
+    assert!(unknown.err.contains("no clean with id"), "{}", unknown.err);
+}
+
+#[test]
+fn a_forged_log_moves_nothing() {
+    let s = Sandbox::new();
+    write(&s.path("private/diary.txt"), 3);
+    let trashed = serde_json::json!({
+        "location": s.path("private/diary.txt"), "folder": s.path("work"),
+        "identity": {"kind": "file", "mtime": null, "len": 3, "inode": 1},
+    });
+    log_clean(&s, &s.path("work/diary.txt"), trashed);
+    let undo = s.run(&["undo", "--yes", "--json"]);
+    assert_eq!(undo.code, Some(1));
+    assert!(s.path("private/diary.txt").exists());
+    assert!(!s.path("work/diary.txt").exists());
+}
+
+#[test]
+fn inspect_reports_files_that_are_not_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fake.dll");
+    fs::write(&file, b"MZ but nothing else").unwrap();
+    let out = spacerise(&["inspect", file.to_str().unwrap(), "--json"]);
+    assert!(out.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["signed"], "unknown");
+    assert_eq!(value["hint"], "unknown");
+    assert!(value["architecture"].is_null());
+    assert_eq!(value["usedBy"], serde_json::json!([]));
+
+    let out = spacerise(&["inspect", file.to_str().unwrap()]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("never removes DLLs"), "{text}");
+
+    let missing = dir.path().join("missing.dll");
+    let out = spacerise(&["inspect", missing.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn empty_lists_old_empty_folders() {
+    // Nothing is offered inside a hidden folder, as the usual name (`.tmp...`) is.
+    let dir = tempfile::Builder::new().prefix("empty").tempdir().unwrap();
+    let root = dir.path();
+    let old = root.join("stuff/old");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(root.join("stuff/new")).unwrap();
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    fs::File::open(&old)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    let out = spacerise(&["empty", root.to_str().unwrap(), "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["folders"].as_array().unwrap().len(), 1, "{value}");
+    assert_eq!(value["folders"][0]["path"], old.to_str().unwrap());
+    assert_eq!(value["folders"][0]["folders"], 0);
+    assert_eq!(value["folders"][0]["modified"], 1_700_000_000);
+    assert_eq!(value["truncated"], false);
+
+    let out = spacerise(&["empty", root.to_str().unwrap()]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("1 empty folder."), "{text}");
+    assert!(old.exists());
+}
+
+/// Uninstalling, always as a dry run or refused: these tests never reach the real trash.
+#[cfg(target_os = "macos")]
+mod uninstall {
+    use super::*;
+
+    fn app(home: &Path, name: &str, id: &str) -> PathBuf {
+        let app = home.join("Applications").join(name);
+        write(&app.join("Contents/MacOS/main"), 10_000);
+        let info = format!(
+            "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key>\
+             <string>{id}</string></dict></plist>"
+        );
+        fs::write(app.join("Contents/Info.plist"), info).unwrap();
+        app
+    }
+
+    fn run(home: &Path, args: &[&str]) -> (bool, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_spacerise"))
+            .args(args)
+            .env("HOME", home)
+            .env("SPACERISE_DATA_DIR", home.join("data"))
+            .env("SPACERISE_CONFIG_DIR", home.join("config"))
+            .output()
+            .expect("binary runs");
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.success(), text(out.stdout), text(out.stderr))
+    }
+
+    #[test]
+    fn the_preview_lists_the_app_and_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let editor = app(&home, "Zz Fake Editor.app", "zz.fake.Editor");
+        let cache = home.join("Library/Caches/zz.fake.Editor");
+        write(&cache.join("file"), 5_000);
+
+        let (ok, out, err) = run(&home, &["uninstall", "zz fake editor", "--dry-run"]);
+        assert!(ok, "{err}");
+        assert!(out.contains("Library/Caches/zz.fake.Editor"), "{out}");
+        assert!(out.contains("Dry run: nothing was changed."), "{out}");
+
+        let args = [
+            "uninstall",
+            "zz.fake.Editor",
+            "--keep-data",
+            "--dry-run",
+            "--json",
+        ];
+        let (ok, out, _) = run(&home, &args);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(ok);
+        assert_eq!(value["plan"]["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(value["plan"]["trashOnly"], true);
+
+        // Without a terminal nobody can confirm.
+        let (ok, _, err) = run(&home, &["uninstall", "zz.fake.Editor"]);
+        assert!(!ok && err.contains("--yes"), "{err}");
+        assert!(editor.exists() && cache.exists());
+    }
+
+    #[test]
+    fn refusals_and_ambiguous_names_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let first = app(&home, "Zz Fake Twin.app", "zz.fake.One");
+        let second = app(&home, "Folder/Zz Fake Twin.app", "zz.fake.Two");
+        let library = app(&home, "Zz Fake Dll.app", "zz.fake.Dll");
+        write(&library.join("Contents/x.dll"), 10);
+
+        let (ok, _, err) = run(&home, &["uninstall", "Zz Fake Twin", "--yes"]);
+        assert!(
+            !ok && err.contains("zz.fake.One") && err.contains("zz.fake.Two"),
+            "{err}"
+        );
+        let (ok, _, err) = run(&home, &["uninstall", "Zz Fake", "--yes"]);
+        assert!(!ok && err.contains("Did you mean"), "{err}");
+        let (ok, out, _) = run(&home, &["uninstall", "zz.fake.Dll", "--yes"]);
+        assert!(!ok && out.contains("Nothing to clean."), "{out}");
+        assert!(first.exists() && second.exists() && library.join("Contents/x.dll").exists());
     }
 }

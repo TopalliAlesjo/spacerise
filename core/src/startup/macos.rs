@@ -44,8 +44,7 @@ struct Agent {
 }
 
 fn read_agent(path: &Path) -> Option<Agent> {
-    let value = plist::Value::from_file(path).ok()?;
-    let dict = value.as_dictionary()?;
+    let dict = crate::property_list::read_dictionary(path)?;
     let label = dict.get("Label")?.as_string()?.to_string();
     let mut words: Vec<String> = dict
         .get("ProgramArguments")
@@ -149,4 +148,27 @@ pub(super) fn set_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
 pub(super) fn stop(item: &StartupItem) -> Result<()> {
     let target = format!("{}/{}", domain()?, item.key());
     launchctl(&["bootout", &target]).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Any program can put a file here, and one like this must not end Spacerise.
+    #[test]
+    fn a_damaged_agent_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.plist");
+        let write = |extra: &str| {
+            let text = format!(
+                "<plist version=\"1.0\"><dict><key>Label</key><string>a</string>{extra}</dict></plist>"
+            );
+            std::fs::write(&file, text).unwrap();
+        };
+        write("");
+        assert_eq!(read_agent(&file).unwrap().label, "a");
+        let (open, close) = ("<array>".repeat(300_000), "</array>".repeat(300_000));
+        write(&format!("<key>x</key>{open}{close}"));
+        assert!(read_agent(&file).is_none());
+    }
 }

@@ -108,7 +108,7 @@
             <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {path}" onclick={() => showInFileManager(path)}>
               <Icon name="reveal" size={14} />
             </button>
-            <button class="btn small" onclick={() => remove(path)}>{t("Remove")}</button>
+            <button class="btn small" aria-label={t("Remove {name}", { name: path })} onclick={() => remove(path)}>{t("Remove")}</button>
           </li>
         {/each}
       </ul>
@@ -119,12 +119,12 @@
 
   {#if settings}
     <section class="card block">
-      <h2>{t("Force clean")}</h2>
+      <h2>{t("Clean anyway")}</h2>
       <label class="toggle">
         <input type="checkbox" checked={!settings.forceWithoutAsking} onchange={(e) => setAsk(e.currentTarget.checked)} />
         <span>
-          {t("Ask before forcing skipped items")}
-          <span class="muted">— {t("when off, Force cleans right away if items go to the Trash. Permanent deletion always asks.")}</span>
+          {t("Ask before cleaning skipped items anyway")}
+          <span class="muted">— {t("when off, Clean anyway starts right away if items go to the Trash. Permanent deletion always asks.")}</span>
         </span>
       </label>
     </section>
@@ -136,8 +136,8 @@
       <label class="toggle">
         <input type="checkbox" checked={settings.keepScanHistory} onchange={(e) => setHistory(e.currentTarget.checked)} />
         <span>
-          {t("Show what changed since the previous scan")}
-          <span class="muted">— {t("after each scan, keeps the paths and sizes of the larger folders (nothing about files), on this computer only.")}</span>
+          {t("Show what changed over time")}
+          <span class="muted">— {t("after each scan, keeps the paths and sizes of the larger folders (nothing about files), and the free space of your disks over time, on this computer only.")}</span>
         </span>
       </label>
       {#if settings.keepScanHistory}

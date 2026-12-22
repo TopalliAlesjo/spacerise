@@ -49,6 +49,147 @@ export const IT: Record<string, string> = {
   app: "app",
   cli: "riga di comando",
 
+  // ── Sidebar groups and quick actions ──
+  Pages: "Pagine",
+  Clean: "Pulisci",
+  Explore: "Esplora",
+  Applications: "Applicazioni",
+  "Quick actions": "Azioni rapide",
+  "Search pages and actions": "Cerca pagine e azioni",
+  "Nothing matches “{query}”.": "Nessun risultato per “{query}”.",
+  "Find what can be cleaned": "Trova cosa si può pulire",
+  "Scan a folder…": "Analizza una cartella…",
+  "Scan your home folder": "Analizza la tua cartella Inizio",
+  "Uninstall an app": "Disinstalla un'app",
+  "Find large files": "Trova i file grandi",
+  "Find old files": "Trova i file vecchi",
+  "Find empty folders": "Trova le cartelle vuote",
+  "Programs that start by themselves": "Programmi che si avviano da soli",
+  "Undo a clean": "Annulla una pulizia",
+  "Export the space map as CSV…": "Esporta la mappa dello spazio in CSV…",
+  "Interface in English": "Interfaccia in inglese",
+  "Interface in Italian": "Interfaccia in italiano",
+
+  // ── Undo a clean ──
+  "Undo clean": "Annulla pulizia",
+  "Puts {count} item back where it was": "Rimette {count} elemento dov'era",
+  "Puts {count} items back where they were": "Rimette {count} elementi dov'erano",
+  "Putting the items back…": "Ripristino degli elementi…",
+  "Could not undo: {error}": "Impossibile annullare la pulizia: {error}",
+  "{count} item is back where it was ({size}).": "{count} elemento è tornato dov'era ({size}).",
+  "{count} items are back where they were ({size}).": "{count} elementi sono tornati dov'erano ({size}).",
+  "Everything is back": "Tutto ripristinato",
+  "Partly undone": "Annullata in parte",
+  "Nothing was put back.": "Non è stato ripristinato niente.",
+  "{count} item is no longer in the Trash: it was emptied or moved.":
+    "{count} elemento non è più nel Cestino: è stato svuotato o spostato.",
+  "{count} items are no longer in the Trash: they were emptied or moved.":
+    "{count} elementi non sono più nel Cestino: sono stati svuotati o spostati.",
+  "{count} item stays in the Trash: something is already in its place, and Spacerise never overwrites.":
+    "{count} elemento resta nel Cestino: al suo posto c'è già qualcosa e Spacerise non sovrascrive mai.",
+  "{count} items stay in the Trash: something is already in their place, and Spacerise never overwrites.":
+    "{count} elementi restano nel Cestino: al loro posto c'è già qualcosa e Spacerise non sovrascrive mai.",
+  "{count} item could not be put back.": "Impossibile ripristinare {count} elemento.",
+  "{count} items could not be put back.": "Impossibile ripristinare {count} elementi.",
+  "Put back": "Ripristinato",
+  "{count} item put back": "{count} ripristinato",
+  "{count} items put back": "{count} ripristinati",
+  "No longer in the Trash": "Non è più nel Cestino",
+  "Something is already there": "C'è già qualcosa al suo posto",
+  "Items you put back are not shown here until you scan again":
+    "Gli elementi ripristinati compariranno qui dopo una nuova analisi",
+
+  // ── Applications ──
+  "See how much space each app takes, with the data it keeps, and remove the ones you don't need.":
+    "Scopri quanto spazio occupa ogni app con i suoi dati, e rimuovi quelle che non ti servono.",
+  Refresh: "Aggiorna",
+  "Could not list the applications: {error}": "Impossibile elencare le applicazioni: {error}",
+  "Measuring your applications…": "Misurazione delle applicazioni…",
+  "The first time can take a minute.": "La prima volta può richiedere un minuto.",
+  "Something else is running. The list appears when it ends.": "C'è altro in corso. L'elenco compare quando finisce.",
+  "app {app} · data of unknown size": "app {app} · dati di dimensione sconosciuta",
+  "size unknown": "dimensione sconosciuta",
+  "{size} and data of unknown size": "{size} più dati di dimensione sconosciuta",
+  "Could not prepare to uninstall {name}: {error}. Refresh the list.":
+    "Impossibile preparare la disinstallazione di {name}: {error}. Aggiorna l'elenco.",
+  "Review before uninstalling": "Controlla prima di disinstallare",
+  "{name} uninstalled": "{name} disinstallata",
+
+  // ── One long task at a time ──
+  "Start this search?": "Iniziare questa ricerca?",
+  "Wait a moment": "Aspetta un momento",
+  "A scan is running. Starting this search stops it.":
+    "È in corso un'analisi. Se inizi questa ricerca, l'analisi si ferma.",
+  "The Smart Clean analysis is running. Starting this search stops it.":
+    "È in corso l'analisi della Pulizia intelligente. Se inizi questa ricerca, l'analisi si ferma.",
+  "Spacerise is measuring your applications. Starting this search stops it.":
+    "Spacerise sta misurando le applicazioni. Se inizi questa ricerca, la misurazione si ferma.",
+  "Another search is running. Starting this one stops it.":
+    "È in corso un'altra ricerca. Se inizi questa, l'altra si ferma.",
+  "A clean is running. Start this search when it ends.":
+    "È in corso una pulizia. Inizia questa ricerca quando finisce.",
+  "Items are being put back. Start this search when it ends.":
+    "Spacerise sta ripristinando degli elementi. Inizia questa ricerca quando finisce.",
+  "Nothing else is running any more: you can start.": "Non c'è più altro in corso: puoi iniziare.",
+  "Let it finish": "Lasciala finire",
+  "Stop it and start": "Ferma e inizia",
+  Start: "Inizia",
+  "A scan is running. Going on here stops it.": "È in corso un'analisi. Se continui qui, l'analisi si ferma.",
+  "A search is running. Going on here stops it.": "È in corso una ricerca. Se continui qui, la ricerca si ferma.",
+  "Home folder": "Cartella Inizio",
+  "Choose a DLL file": "Scegli un file DLL",
+  "Find duplicate files": "Trova i file doppi",
+  "Who uses a DLL file?": "Chi usa un file DLL?",
+  "The list was not loaded.": "L'elenco non è stato caricato.",
+  "Show applications": "Mostra le applicazioni",
+  "No applications found": "Nessuna applicazione trovata",
+  "Spacerise found no installed apps that it can show.": "Spacerise non ha trovato app installate da mostrare.",
+  "Find an app": "Cerca un'app",
+  "Sort by": "Ordina per",
+  Name: "Nome",
+  "Least recently used": "Meno usate di recente",
+  "Updating…": "Aggiornamento…",
+  "To remove {name}, finish in the window that opened. The list updates when you come back.":
+    "Per rimuovere {name}, completa nella finestra che si è aperta. L'elenco si aggiorna quando torni.",
+  "{count} app": "{count} app",
+  "{count} apps": "{count} app",
+  "{total} in total: {apps} apps, {data} their data": "{total} in totale: {apps} di app, {data} di dati",
+  "No app is named like “{query}”.": "Nessuna app si chiama come “{query}”.",
+  "Open now": "Aperta",
+  "app {app} · data {data}": "app {app} · dati {data}",
+  "app only": "solo app",
+  unknown: "sconosciuto",
+  "Uninstall {name}…": "Disinstalla {name}…",
+  "Uninstall…": "Disinstalla…",
+  "Open the uninstaller of {name}": "Apri il programma di disinstallazione di {name}",
+  "Opening…": "Apertura…",
+  "Open uninstaller": "Apri disinstallazione",
+  "Cannot be removed from here": "Non si può rimuovere da qui",
+  App: "App",
+  Data: "Dati",
+  "No data folders found for this app.": "Nessuna cartella di dati trovata per questa app.",
+  "Could not open the uninstaller of {name}: {error}":
+    "Impossibile aprire il programma di disinstallazione di {name}: {error}",
+  "It also starts by itself: {names}. These background services stay if you remove the app.":
+    "Si avvia anche da sola: {names}. Questi servizi in background restano se rimuovi l'app.",
+  "It also starts by itself: {names}. These background services stay: turn them off in Memory, under Startup.":
+    "Si avvia anche da sola: {names}. Questi servizi in background restano: disattivali in Memoria, sotto Avvio automatico.",
+  "{name} is open. Save your work and quit it, then check again.":
+    "{name} è aperta. Salva il lavoro e chiudila, poi controlla di nuovo.",
+  "Checking…": "Controllo in corso…",
+  "Uninstall {name}?": "Disinstallare {name}?",
+  "What should go to the Trash?": "Cosa vuoi spostare nel Cestino?",
+  "Only the app": "Solo l'app",
+  "Keeps its settings and documents, in case you install it again.":
+    "Conserva impostazioni e documenti, se un giorno vorrai reinstallarla.",
+  "The app and its data": "L'app e i suoi dati",
+  "Also its settings, caches and anything you saved only inside the app.":
+    "Anche impostazioni, cache e ciò che hai salvato solo dentro l'app.",
+  "Next you see the exact list. Nothing moves until you confirm it, and you can put everything back from the Trash.":
+    "Ora vedrai l'elenco esatto. Niente si sposta finché non confermi, e puoi ripristinare tutto dal Cestino.",
+  "Review…": "Controlla…",
+  "Everything goes to the Trash, so you can put it back.": "Tutto va nel Cestino, così puoi ripristinarlo.",
+
   // ── Risk and categories ──
   Safe: "Sicuro",
   Review: "Da controllare",
@@ -68,7 +209,7 @@ export const IT: Record<string, string> = {
   Audio: "Audio",
   Archives: "Archivi",
   "Disk images": "Immagini disco",
-  Installers: "Installer",
+  Installers: "Programmi di installazione",
   Documents: "Documenti",
   Other: "Altro",
   "File types in this folder": "Tipi di file in questa cartella",
@@ -84,7 +225,7 @@ export const IT: Record<string, string> = {
   "Trash first, always previewed": "Prima il Cestino, sempre con anteprima",
   "You see the exact list before anything happens, and files go to the trash so you can restore them.":
     "Vedi l'elenco esatto prima che succeda qualcosa, e i file vanno nel Cestino così puoi ripristinarli.",
-  "Hands off what matters": "Giù le mani da ciò che conta",
+  "Hands off what matters": "Ciò che conta non si tocca",
   "System folders, other users, passwords and keychains, and your git work are never touched.":
     "Cartelle di sistema, altri utenti, password e portachiavi e il tuo lavoro in git non vengono mai toccati.",
   "Optional: Full Disk Access": "Facoltativo: Accesso completo al disco",
@@ -132,6 +273,16 @@ export const IT: Record<string, string> = {
   "Choose folder…": "Scegli cartella…",
   "Also scan other disks mounted inside the chosen folder":
     "Analizza anche gli altri dischi montati dentro la cartella scelta",
+
+  "{disk} is almost full: {size} free ({percent}).": "{disk} è quasi pieno: {size} liberi ({percent}).",
+  "Almost full": "Quasi pieno",
+  "Free space over time: {summary}": "Spazio libero nel tempo: {summary}",
+  "{date}: {size} free": "{date}: {size} liberi",
+  "a few hours ago": "qualche ora fa",
+  "{count} day ago": "{count} giorno fa",
+  "About the same as {when}": "Più o meno come {when}",
+  "{size} less than {when}": "{size} in meno rispetto a {when}",
+  "{size} more than {when}": "{size} in più rispetto a {when}",
 
   // ── Space map ──
   "in {count} file": "in {count} file",
@@ -197,6 +348,14 @@ export const IT: Record<string, string> = {
   folder: "cartella",
   "Nothing to show here.": "Niente da mostrare qui.",
 
+  "Export CSV…": "Esporta CSV…",
+  "Exporting…": "Esportazione…",
+  "Save as CSV": "Salva come CSV",
+  "Save the content of {name} as a table": "Salva il contenuto di {name} come tabella",
+  "{count} row saved in {name}": "{count} riga salvata in {name}",
+  "{count} rows saved in {name}": "{count} righe salvate in {name}",
+  "Could not export: {error}": "Impossibile esportare: {error}",
+
   // ── Smart Clean ──
   "Only items marked Safe are selected for you.": "Solo gli elementi indicati come Sicuro sono già selezionati.",
   "{count} folder searched": "{count} cartella esaminata",
@@ -205,16 +364,21 @@ export const IT: Record<string, string> = {
   "<strong>{count}</strong> item selected · <strong>{size}</strong>":
     "<strong>{count}</strong> elemento selezionato · <strong>{size}</strong>",
   "Nothing to clean right now": "Per ora non c'è niente da pulire",
-  "Spacerise found no caches, build folders or leftovers to remove.":
-    "Spacerise non ha trovato cache, cartelle di compilazione o resti da rimuovere.",
+  "Spacerise found no caches, temporary files or leftovers of removed apps.":
+    "Spacerise non ha trovato cache, file temporanei o resti di app rimosse.",
   "Analyze again": "Analizza di nuovo",
   "macOS may be asking for permission to read a folder. Click <strong>Allow</strong>; otherwise that folder is skipped.":
     "macOS potrebbe chiedere il permesso di leggere una cartella. Fai clic su <strong>Consenti</strong>; altrimenti quella cartella viene saltata.",
   "{count} folders searched": "{count} cartelle esaminate",
   "Step {done} of {total}": "Passo {done} di {total}",
   "Find what you can safely remove": "Trova cosa puoi rimuovere senza rischi",
-  "Spacerise looks for caches, build folders and leftovers, and only reads sizes. Nothing is deleted until you review the list and confirm.":
-    "Spacerise cerca cache, cartelle di compilazione e resti, e legge solo le dimensioni. Niente viene eliminato finché non controlli l'elenco e confermi.",
+  "Spacerise looks for caches, temporary files and leftovers of removed apps, and only reads sizes. Nothing is deleted until you review the list and confirm.":
+    "Spacerise cerca cache, file temporanei e resti di app rimosse, e legge solo le dimensioni. Niente viene eliminato finché non controlli l'elenco e confermi.",
+  "For developers": "Per chi programma",
+  "Project files, package caches and Docker. The Safe ones are already selected.":
+    "File dei progetti, cache dei pacchetti e Docker. Quelli indicati come Sicuro sono già selezionati.",
+  "{count} selected · {size}": "{count} selezionato · {size}",
+  "{count} items selected · {size}": "{count} selezionati · {size}",
   Analyze: "Analizza",
   "recreated automatically · selected for you": "ricreato automaticamente · già selezionato",
   "usually fine, but check first": "di solito va bene, ma controlla prima",
@@ -243,6 +407,49 @@ export const IT: Record<string, string> = {
   "Contains {count} DLL files: folder kept": "Contiene {count} file DLL: la cartella resta dov'è",
   "and {count} more": "e un altro",
   "and {count} more files": "e altri {count}",
+
+  "Who uses it?": "Chi lo usa?",
+  "Reading the file…": "Lettura del file…",
+  "Could not read this file: {error}": "Impossibile leggere questo file: {error}",
+  Description: "Descrizione",
+  "Used by": "Usato da",
+  "No program next to it names it": "Nessun programma vicino lo richiama",
+  "Belongs to": "Appartiene a",
+  Company: "Azienda",
+  Product: "Prodotto",
+  "Original name": "Nome originale",
+  "Built for": "Architettura",
+  Signature: "Firma",
+  Folder: "Cartella",
+  "Has a signature (not checked)": "Ha una firma (non verificata)",
+  "No signature inside the file": "Nessuna firma nel file",
+  Unknown: "Sconosciuta",
+  "It is part of the system: leave it where it is.": "Fa parte del sistema: lascialo dov'è.",
+  "It belongs to {app}, which is installed and may not work without it: leave it where it is.":
+    "Appartiene a {app}, che è installata e potrebbe non funzionare senza: lascialo dov'è.",
+  "It belongs to an installed app, which may not work without it: leave it where it is.":
+    "Appartiene a un'app installata, che potrebbe non funzionare senza: lascialo dov'è.",
+  "It is part of a development project: open that project to see what it is for.":
+    "Fa parte di un progetto di sviluppo: apri quel progetto per capire a cosa serve.",
+  "Spacerise could not tell which program needs it: leave it where it is, and use the company and folder to find out more.":
+    "Spacerise non è riuscito a capire quale programma lo usa: lascialo dov'è e parti da azienda e cartella per saperne di più.",
+
+  // ── Empty folders ──
+  "Empty folders": "Cartelle vuote",
+  "Folder to search for empty folders": "Cartella in cui cercare le cartelle vuote",
+  "{count} empty folder in {folder}": "{count} cartella vuota in {folder}",
+  "{count} empty folders in {folder}": "{count} cartelle vuote in {folder}",
+  "There are more: clean these, then search again.": "Ce ne sono altre: pulisci queste, poi cerca di nuovo.",
+  "Select all folders": "Seleziona tutte le cartelle",
+  "with {count} empty folder inside": "con {count} cartella vuota all'interno",
+  "with {count} empty folders inside": "con {count} cartelle vuote all'interno",
+  "<strong>{count}</strong> folder selected": "<strong>{count}</strong> cartella selezionata",
+  "<strong>{count}</strong> folders selected": "<strong>{count}</strong> cartelle selezionate",
+  "No empty folders": "Nessuna cartella vuota",
+  "Every folder here holds at least one file.": "Qui ogni cartella contiene almeno un file.",
+  "Find folders with nothing inside": "Trova le cartelle senza niente dentro",
+  "They take no real space, but removing them keeps things tidy. Some apps expect theirs to be there, so check the names.":
+    "Non occupano spazio, ma rimuoverle aiuta a tenere in ordine. Alcune app si aspettano di trovare le proprie: controlla i nomi.",
 
   // ── Large & old files, duplicates ──
   "<strong>{count}</strong> file selected · <strong>{size}</strong>":
@@ -311,8 +518,10 @@ export const IT: Record<string, string> = {
   "keep at least one copy of each file": "tieni almeno una copia di ogni file",
 
   // ── Memory and startup ──
-  "{count} of them is usually not needed all the time.": "{count} di solito non serve sempre.",
-  "{count} of them are usually not needed all the time.": "{count} di solito non servono sempre.",
+  "{count} is not needed by most people.": "{count} non serve ai più.",
+  "{count} are not needed by most people.": "{count} non servono ai più.",
+  "{count} is for you to review.": "{count} è da controllare.",
+  "{count} are for you to review.": "{count} sono da controllare.",
   "Turn off {count} suggested program": "Disattiva il programma suggerito",
   "Turn off {count} suggested programs": "Disattiva i {count} programmi suggeriti",
   "Show {count} more program": "Mostra un altro programma",
@@ -320,8 +529,8 @@ export const IT: Record<string, string> = {
   "Activity Monitor": "Monitoraggio Attività",
   "Task Manager": "Gestione attività",
   "your system monitor": "il monitor di sistema",
-  "{name} was stopped. If it starts again by itself, turn it off in Startup & background.":
-    "{name} è stato fermato. Se ripartisse da solo, disattivalo in Avvio e background.",
+  "{name} was stopped. If it starts again by itself, turn it off in Startup.":
+    "{name} è stato fermato. Se ripartisse da solo, disattivalo in Avvio automatico.",
   "{name} was asked to quit. If it has unsaved work, check its window.":
     "A {name} è stato chiesto di chiudersi. Se ha lavoro non salvato, controlla la sua finestra.",
   "Which apps use your RAM. Quitting the ones you are not using is what really frees memory.":
@@ -333,7 +542,7 @@ export const IT: Record<string, string> = {
   "<strong>{size}</strong> available": "<strong>{size}</strong> disponibili",
   "Swap: {used} of {total}": "Swap: {used} su {total}",
   "Running apps": "App in esecuzione",
-  "Startup & background": "Avvio e background",
+  Startup: "Avvio automatico",
   "Apps using the most memory": "App che usano più memoria",
   "Show background processes": "Mostra i processi in background",
   "{count} processes": "{count} processi",
@@ -349,8 +558,8 @@ export const IT: Record<string, string> = {
   "Quit {name}?": "Chiudere {name}?",
   "Stop {name}": "Ferma {name}",
   "Quit {name}": "Chiudi {name}",
-  "{name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it off in Startup & background to stop it for good.":
-    "A {name} verrà chiesto di fermarsi subito. Se è impostato per avviarsi da solo, potrebbe ripartire: disattivalo in Avvio e background per fermarlo definitivamente.",
+  "{name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it off in Startup to stop it for good.":
+    "A {name} verrà chiesto di fermarsi subito. Se è impostato per avviarsi da solo, potrebbe ripartire: disattivalo in Avvio automatico per fermarlo definitivamente.",
   "{name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask you first.":
     "A {name} verrà chiesto di chiudersi, come scegliendo Esci dal suo menu. Se hai lavoro non salvato, te lo chiederà prima.",
   "This frees about <strong>{size}</strong>.": "Così si liberano circa <strong>{size}</strong>.",
@@ -386,6 +595,9 @@ export const IT: Record<string, string> = {
   "Those that may be running are not stopped: they may run until you restart the computer.":
     "Quelli forse in esecuzione non vengono fermati: potrebbero restare attivi fino al riavvio del computer.",
   "Stop now": "Ferma ora",
+  "Stop {name} now": "Ferma ora {name}",
+  "Could not quit {name}: {error}": "Impossibile chiudere {name}: {error}",
+  "Could not stop {name}: {error}": "Impossibile fermare {name}: {error}",
   "Starts automatically": "Si avvia automaticamente",
   "{name} starts automatically": "{name} si avvia automaticamente",
   "Show suggested and running only": "Mostra solo suggeriti e in esecuzione",
@@ -431,6 +643,9 @@ export const IT: Record<string, string> = {
     "<strong>{size}</strong> di azioni definitive verrebbero saltati.",
   "Nothing was cleaned": "Non è stato pulito niente",
   "Partly removed": "Rimosso in parte",
+  Interrupted: "Interrotta",
+  "Spacerise stopped before this clean ended. This is what it had done until then.":
+    "Spacerise si è fermato prima della fine di questa pulizia. Questo è ciò che aveva fatto fino a quel momento.",
   "{size} moved to the Trash": "{size} spostati nel Cestino",
   "The space is freed when you empty the Trash. Until then you can restore the items.":
     "Lo spazio si libera quando svuoti il Cestino. Fino ad allora puoi ripristinare gli elementi.",
@@ -440,8 +655,8 @@ export const IT: Record<string, string> = {
   "{count} items cleaned": "{count} elementi puliti",
   "{count} skipped": "{count} saltato",
   "{count} items skipped": "{count} saltati",
-  "System folders, other users' files, key folders, passwords and keys, DLL files, and folders you protected in Settings are never cleaned, even with Force.":
-    "Cartelle di sistema, file di altri utenti, cartelle principali, password e chiavi, file DLL e le cartelle che hai protetto nelle Impostazioni non vengono mai puliti, nemmeno con Forza.",
+  "System folders, other users' files, key folders, passwords and keys, DLL files, and folders you protected in Settings are never cleaned, not even with Clean anyway.":
+    "Cartelle di sistema, file di altri utenti, cartelle principali, password e chiavi, file DLL e le cartelle che hai protetto nelle Impostazioni non vengono mai puliti, nemmeno con Pulisci comunque.",
   DELETE: "ELIMINA",
   "Dry run finished": "Simulazione completata",
   "{size} freed": "{size} liberati",
@@ -449,7 +664,8 @@ export const IT: Record<string, string> = {
   "Review before cleaning": "Controlla prima di pulire",
   "{count} items · <strong>{size}</strong>. Check the list: only these exact paths will be touched.":
     "{count} elementi · <strong>{size}</strong>. Controlla l'elenco: verranno toccati solo questi percorsi esatti.",
-  forced: "forzato",
+  "cleaned anyway": "pulito comunque",
+  "Try it without changing anything": "Prova senza cambiare niente",
   "Hide files": "Nascondi i file",
   "Show files": "Mostra i file",
   "Listing files…": "Elenco dei file…",
@@ -463,7 +679,7 @@ export const IT: Record<string, string> = {
   "<strong>{count} skipped items</strong> can be cleaned anyway":
     "<strong>{count} elementi saltati</strong> si possono pulire comunque",
   "(git work, app data, changed or cloud-only files)": "(lavoro in git, dati delle app, file cambiati o solo nel cloud)",
-  "Force clean": "Forza la pulizia",
+  "Clean anyway": "Pulisci comunque",
   "How to clean": "Come pulire",
   "Move to Trash": "Sposta nel Cestino",
   "recommended, you can restore items": "consigliato, puoi ripristinare gli elementi",
@@ -474,8 +690,8 @@ export const IT: Record<string, string> = {
   "They are skipped unless you type {word} below.": "Vengono saltate se non scrivi {word} qui sotto.",
   "Type <strong>{word}</strong> to allow permanent deletion":
     "Scrivi <strong>{word}</strong> per consentire l'eliminazione definitiva",
-  "Force clean {count} skipped item?": "Forzare la pulizia di {count} elemento saltato?",
-  "Force clean {count} skipped items?": "Forzare la pulizia di {count} elementi saltati?",
+  "Clean {count} skipped item anyway?": "Pulire comunque {count} elemento saltato?",
+  "Clean {count} skipped items anyway?": "Pulire comunque {count} elementi saltati?",
   "Spacerise skipped it on purpose: it may be work in a git repository, app data, a file that changed after the review, or a file stored in the cloud.":
     "Spacerise lo ha saltato di proposito: potrebbe essere lavoro in un repository git, dati di un'app, un file cambiato dopo il controllo o un file salvato nel cloud.",
   "Spacerise skipped them on purpose: they may be work in a git repository, app data, files that changed after the review, or files stored in the cloud.":
@@ -485,8 +701,8 @@ export const IT: Record<string, string> = {
   "Everything in this review will be moved to the Trash, so you can still restore it.":
     "Tutto ciò che è in questo controllo verrà spostato nel Cestino, così potrai ancora ripristinarlo.",
   "Don't ask me again": "Non chiedermelo più",
-  "Force and delete permanently": "Forza ed elimina definitivamente",
-  "Force and move to Trash": "Forza e sposta nel Cestino",
+  "Delete permanently anyway": "Elimina comunque definitivamente",
+  "Move to Trash anyway": "Sposta comunque nel Cestino",
 
   // ── Settings ──
   Language: "Lingua",
@@ -498,13 +714,13 @@ export const IT: Record<string, string> = {
   "Add folder…": "Aggiungi cartella…",
   "No protected folders yet. Add the ones you care about most, for example a photo archive.":
     "Ancora nessuna cartella protetta. Aggiungi quelle a cui tieni di più, per esempio un archivio di foto.",
-  "Ask before forcing skipped items": "Chiedi prima di forzare gli elementi saltati",
-  "when off, Force cleans right away if items go to the Trash. Permanent deletion always asks.":
-    "se disattivato, Forza pulisce subito quando gli elementi vanno nel Cestino. L'eliminazione definitiva chiede sempre.",
+  "Ask before cleaning skipped items anyway": "Chiedi prima di pulire comunque gli elementi saltati",
+  "when off, Clean anyway starts right away if items go to the Trash. Permanent deletion always asks.":
+    "se disattivato, Pulisci comunque parte subito quando gli elementi vanno nel Cestino. L'eliminazione definitiva chiede sempre.",
   "Scan history": "Cronologia delle analisi",
-  "Show what changed since the previous scan": "Mostra cosa è cambiato dall'analisi precedente",
-  "after each scan, keeps the paths and sizes of the larger folders (nothing about files), on this computer only.":
-    "dopo ogni analisi conserva percorsi e dimensioni delle cartelle più grandi (niente sui file), solo su questo computer.",
+  "Show what changed over time": "Mostra cosa è cambiato nel tempo",
+  "after each scan, keeps the paths and sizes of the larger folders (nothing about files), and the free space of your disks over time, on this computer only.":
+    "dopo ogni analisi conserva percorsi e dimensioni delle cartelle più grandi (niente sui file) e, nel tempo, lo spazio libero dei dischi, solo su questo computer.",
   "Forget scan history": "Dimentica la cronologia delle analisi",
   "Done. The next scan starts a new history.": "Fatto. La prossima analisi inizia una nuova cronologia.",
   Privacy: "Privacy",
@@ -545,7 +761,7 @@ export const IT: Record<string, string> = {
   "permanent deletion not confirmed": "eliminazione definitiva non confermata",
   "Part of the system": "Parte del sistema",
   "System process or another user's": "Processo di sistema o di un altro utente",
-  "Running Spacerise": "Esegue Spacerise",
+  "Running Spacerise": "È Spacerise",
   "Quit it from the app or your system monitor": "Chiudilo dall'app o dal monitor di sistema",
   "Installed for all users: turn it off in Task Manager › Startup apps":
     "Installato per tutti gli utenti: disattivalo in Gestione attività › App di avvio",
@@ -555,6 +771,55 @@ export const IT: Record<string, string> = {
   "Searching your projects": "Ricerca nei tuoi progetti",
   "the Trash cannot be read without Full Disk Access":
     "il Cestino non si può leggere senza l'Accesso completo al disco",
+  // Applications
+  "this is Spacerise itself": "è Spacerise stesso",
+  "made by Apple: remove it in Finder, if macOS allows it": "è di Apple: rimuovila dal Finder, se macOS lo consente",
+  "its information file (Info.plist) is missing or damaged":
+    "il suo file di informazioni (Info.plist) manca o è danneggiato",
+  "installed for all users or from the App Store: remove it in Finder":
+    "installata per tutti gli utenti o dall'App Store: rimuovila dal Finder",
+  "Spotlight is off, incomplete or did not answer, so another app could be using this data: it stays":
+    "Spotlight è spento, incompleto o non ha risposto, quindi un'altra app potrebbe usare questi dati: restano dove sono",
+  "it is running: quit it first": "è aperta: prima chiudila",
+  "not part of the app being uninstalled": "non fa parte dell'app da disinstallare",
+  "the app was not removed, so its data stays": "l'app non è stata rimossa, quindi i suoi dati restano",
+  "apps are only moved to the trash, never deleted permanently":
+    "le app vengono solo spostate nel Cestino, mai eliminate definitivamente",
+  "no software centre found: remove it with your package manager":
+    "nessun gestore di software trovato: rimuovila con il gestore di pacchetti",
+  "not installed from a package: remove it the way it was installed":
+    "non installata da un pacchetto: rimuovila nello stesso modo in cui è stata installata",
+  "this app has no uninstaller of the system": "il sistema non offre una disinstallazione per questa app",
+  "Spacerise only moves apps to the trash on macOS: use the system's own uninstaller":
+    "Spacerise sposta le app nel Cestino solo su macOS: usa la disinstallazione del sistema",
+  // A clean that is running, or was cut short
+  "Spacerise is cleaning or putting items back. Wait until it is done, then try again.":
+    "Spacerise sta pulendo o ripristinando degli elementi. Aspetta che finisca, poi riprova.",
+  "the clean was interrupted during this item": "la pulizia si è interrotta su questo elemento",
+  // Undo
+  "no longer in the trash": "non è più nel Cestino",
+  "something else is there now": "ora lì c'è altro",
+  "this clean is not in the log": "questa pulizia non è nel registro",
+  "this clean deleted permanently, so it cannot be undone":
+    "questa pulizia ha eliminato definitivamente, quindi non si può annullare",
+  "everything in this clean was already put back": "tutto ciò che era in questa pulizia è già stato ripristinato",
+  "nothing from this clean is in the trash any more": "niente di questa pulizia è ancora nel Cestino",
+  "it is not known where this clean's items are in the trash: put them back by hand":
+    "non si sa dove siano nel Cestino gli elementi di questa pulizia: ripristinali a mano",
+  "this clean moved nothing to the trash": "questa pulizia non ha spostato niente nel Cestino",
+  "it is not known where it is in the trash: put it back by hand":
+    "non si sa dove sia nel Cestino: ripristinalo a mano",
+  "the clean log does not match the trash": "nel Cestino non c'è più lo stesso elemento: controllalo a mano",
+  "the folder it was in now leads somewhere else": "la cartella in cui era ora porta altrove",
+  "it is on another disk than the trash: put it back by hand":
+    "è su un disco diverso da quello del Cestino: ripristinalo a mano",
+  "this disk cannot do it safely: put it back by hand": "questo disco non può farlo in sicurezza: ripristinalo a mano",
+  "the system did not put it back": "il sistema non lo ha ripristinato",
+  "programs there start by themselves": "lì i programmi si avviano da soli",
+  "not a file or folder": "non è un file né una cartella",
+  // Export
+  "unknown folder": "cartella sconosciuta",
+  "choose a file name that ends in .csv": "scegli un nome di file che finisca con .csv",
   "Unused images": "Immagini inutilizzate",
   "Stopped containers": "Container fermi",
   "Build cache": "Cache di build",
@@ -575,8 +840,9 @@ export const IT_PATTERNS: [RegExp, string][] = [
   [/^DLL or driver file to verify by hand: (.+)$/, "file DLL o driver da verificare a mano: $1"],
   [/^(.+) keeps changing$/, "$1 continua a cambiare"],
   [/^(.+) was moved$/, "$1 è stato spostato"],
+  [/^git: (not ignored by \.gitignore in .+)$/, "$1"],
   [/^git: (.+)$/, "git: $1"],
-  [/^not ignored by \.gitignore in (.+)$/, "non ignorato da .gitignore in $1"],
+  [/^not ignored by \.gitignore in (.+)$/, "fa parte di un tuo progetto (git): $1"],
   [/^you protected (.+) in Settings$/, "hai protetto $1 nelle Impostazioni"],
   [/^Empty the trash \(1 items?\)$/, "Svuota il Cestino (1 elemento)"],
   [/^1 unavailable simulators?$/, "1 simulatore non disponibile"],
@@ -590,6 +856,24 @@ export const IT_PATTERNS: [RegExp, string][] = [
   [/^(.+) is not running$/, "$1 non è in esecuzione"],
   [/^nothing was stopped: a program like (.+) is running, but Spacerise cannot tell for sure that it is this one$/, "non è stato fermato niente: un programma simile a $1 è in esecuzione, ma Spacerise non può essere certo che sia questo"],
   [/^(.+) cannot be stopped from Spacerise(.*)$/, "$1 non può essere fermato da Spacerise$2"],
+  // Errors of the operating system: macOS and Linux, then Windows. Before the patterns that
+  // contain them, which translate their parts through here.
+  [/^(?:permission denied|access is denied\.?|operation not permitted)(?: \(os error \d+\))?$/i, "permesso negato"],
+  [/^(?:no space left on device|there is not enough space on the disk\.?|the disk is full\.?)(?: \(os error \d+\))?$/i, "spazio sul disco esaurito"],
+  [/^disk quota exceeded(?: \(os error \d+\))?$/i, "superato lo spazio che ti è assegnato sul disco"],
+  [/^(?:no such file or directory|the system cannot find the (?:file|path) specified\.?)(?: \(os error \d+\))?$/i, "file o cartella non trovati"],
+  [/^(?:(?:device or )?resource busy|text file busy|the process cannot access the file because .+?|the requested operation cannot be performed on a file with a user-mapped section open\.?)(?: \(os error \d+\))?$/i, "in uso da un altro programma"],
+  [/^(?:read-only file system|the media is write protected\.?)(?: \(os error \d+\))?$/i, "il disco è di sola lettura"],
+  [/^(?:directory not empty|the directory is not empty\.?)(?: \(os error \d+\))?$/i, "la cartella non è vuota"],
+  [/^(?:input\/output error|the device is not ready\.?)(?: \(os error \d+\))?$/i, "il disco non risponde"],
+  [/^(?:file name too long|the filename or extension is too long\.?)(?: \(os error \d+\))?$/i, "il nome è troppo lungo"],
+  [/^“?.+?”? couldn[’']t be .+ because you don[’']t have permission to access (?:it|“.+”)\.?$/, "permesso negato"],
+  [/^“?.+?”? couldn[’']t be .+ because the volume “.+” is read[ -]only\.?$/, "il disco è di sola lettura"],
+  [/^Error during a `trash` operation: .*description: "(.+)" \}$/, "$1"],
   [/^I\/O error at (.+?): (.+)$/, "errore di accesso a $1: $2"],
+  [/^cannot read the trash: (.+)$/, "il Cestino non è leggibile: $1"],
+  [/^cannot open (.+?): (.+)$/, "impossibile aprire $1: $2"],
+  [/^no installed app has the id .+$/, "questa app non è più installata"],
+  [/^(.+) is not a file$/, "$1 non è un file"],
   [/^invalid input: (.+)$/, "input non valido: $1"],
 ];

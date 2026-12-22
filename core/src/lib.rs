@@ -4,16 +4,22 @@
 //! the Tauri desktop app. Everything here works fully offline.
 
 pub mod analyze;
+pub mod apps;
 pub mod clean;
 mod delete;
+pub mod disk_history;
 pub mod disks;
 pub mod error;
+pub mod export;
 pub mod finders;
 pub mod inspect;
+pub mod library_info;
 pub mod memory;
 pub mod paths;
 pub mod permissions;
 pub mod process;
+#[cfg(target_os = "macos")]
+mod property_list;
 pub mod providers;
 pub mod rules;
 pub mod safety;

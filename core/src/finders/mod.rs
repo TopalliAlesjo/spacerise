@@ -1,9 +1,10 @@
-//! Finders for files worth a look: large files, old files and duplicates.
+//! Finders for files worth a look: large files, old files, duplicates and empty folders.
 //!
 //! Finders only report. Cleaning what they find goes through the same safety guard and
 //! preview as everything else, with [`crate::safety::Origin::User`].
 
 pub mod duplicates;
+pub mod empty;
 pub mod leftovers;
 pub mod types;
 

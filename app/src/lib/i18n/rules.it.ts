@@ -194,6 +194,88 @@ export const RULES_IT: Record<string, RuleText> = {
     name: "Log di npm",
     description: "Log di debug scritti da npm. Sono proposti solo quelli più vecchi di 7 giorni.",
   },
+  "common.slack-cache": {
+    en: "Slack cache",
+    name: "Cache di Slack",
+    description:
+      "Immagini, file e codice che Slack tiene per aprirsi più in fretta. Slack li riscarica; messaggi, impostazioni e accesso restano.",
+    note: "Chiudi prima Slack.",
+  },
+  "common.discord-cache": {
+    en: "Discord cache",
+    name: "Cache di Discord",
+    description:
+      "Immagini, video e codice che Discord tiene per aprirsi più in fretta. Discord li riscarica; impostazioni e accesso restano.",
+    note: "Chiudi prima Discord.",
+  },
+  "common.teams-cache": {
+    en: "Microsoft Teams cache",
+    name: "Cache di Microsoft Teams",
+    description:
+      "Immagini, file e codice che Teams tiene per aprirsi più in fretta. Teams li riscarica, quindi il prossimo avvio è più lento; chat e impostazioni restano.",
+    note: "Chiudi prima Teams, anche dall'icona vicino all'orologio.",
+  },
+  "common.vscode-cache": {
+    en: "Visual Studio Code cache",
+    name: "Cache di Visual Studio Code",
+    description:
+      "Codice compilato, pagine web e pacchetti di estensioni scaricati che VS Code tiene per avviarsi più in fretta. VS Code li ricrea; impostazioni, estensioni installate e file non salvati restano.",
+    note: "Chiudi prima Visual Studio Code.",
+  },
+  "common.cursor-cache": {
+    en: "Cursor cache",
+    name: "Cache di Cursor",
+    description:
+      "Codice compilato, pagine web e pacchetti di estensioni scaricati che Cursor tiene per avviarsi più in fretta. Cursor li ricrea; impostazioni, chat, estensioni installate e file non salvati restano.",
+    note: "Chiudi prima Cursor.",
+  },
+  "common.jetbrains-logs": {
+    en: "JetBrains IDEs and Android Studio logs",
+    name: "Log degli IDE JetBrains e di Android Studio",
+    description:
+      "File di log degli IDE, una cartella per versione. Sono proposti solo quelli non modificati da 14 giorni.",
+  },
+  "common.gradle-daemon-logs": {
+    en: "Old Gradle daemon logs",
+    name: "Vecchi log del daemon di Gradle",
+    description:
+      "Log del processo in background di Gradle, una cartella per versione. Sono proposte solo le versioni non usate da 14 giorni; Gradle ricrea la cartella quando serve.",
+  },
+  "common.android-emulator-snapshots": {
+    en: "Android emulator snapshots",
+    name: "Snapshot dell'emulatore Android",
+    description:
+      "Stati salvati che fanno partire in fretta gli emulatori Android. Gli emulatori, le loro app e i loro dati restano; il prossimo avvio sarà completo.",
+    note: "Gli snapshot salvati da te vanno persi. Chiudi prima l'emulatore.",
+  },
+  "common.huggingface-models": {
+    en: "Hugging Face models and datasets",
+    name: "Modelli e dataset di Hugging Face",
+    description:
+      "Modelli di IA e dataset scaricati dagli strumenti di Hugging Face, elencati uno per uno. Un programma che ne ha bisogno li riscarica: possono essere molti gigabyte.",
+    note: "Tieni i modelli che non sono più online o a cui non hai più accesso.",
+  },
+  "common.ollama-models": {
+    en: "Ollama models",
+    name: "Modelli di Ollama",
+    description:
+      "Tutti i modelli di IA scaricati da Ollama. Non vengono riscaricati da soli: esegui `ollama pull` per ognuno che rivuoi.",
+    note: "I modelli creati da te con `ollama create` vanno persi. Per toglierne uno solo usa `ollama rm`.",
+  },
+  "common.lmstudio-models": {
+    en: "LM Studio models",
+    name: "Modelli di LM Studio",
+    description:
+      "Modelli di IA scaricati da LM Studio, raggruppati per autore. Non vengono riscaricati da soli: devi cercarli di nuovo in LM Studio.",
+    note: "Sono compresi i file di modelli copiati lì da te. Chiudi prima LM Studio.",
+  },
+  "common.torch-hub": {
+    en: "PyTorch Hub models",
+    name: "Modelli di PyTorch Hub",
+    description:
+      "Modelli di IA scaricati da PyTorch. Un programma che ne ha bisogno li riscarica.",
+    note: "Tieni i file che hai messo lì tu.",
+  },
   "common.docker": {
     en: "Docker unused data",
     name: "Dati Docker inutilizzati",
@@ -227,6 +309,26 @@ export const RULES_IT: Record<string, RuleText> = {
     en: "Temporary files",
     name: "File temporanei",
     description: "La tua cartella temporanea. Sono proposti solo gli elementi non toccati da 3 giorni.",
+  },
+  "macos.browser-caches": {
+    en: "Browser caches",
+    name: "Cache dei browser",
+    description:
+      "Copie di pagine web e immagini tenute dai browser (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc). Vengono riscaricate mentre navighi, quindi le prime visite sono più lente. Preferiti, cronologia, cookie, password e schede aperte non vengono toccati.",
+    note: "Chiudi prima il browser.",
+  },
+  "macos.spotify-cache": {
+    en: "Spotify cache",
+    name: "Cache di Spotify",
+    description:
+      "Musica e immagini che Spotify conserva dopo l'ascolto. Spotify le riscarica quando ascolti.",
+    note: "Chiudi prima Spotify. I brani scaricati per l'ascolto offline sono altrove, ma alcune versioni potrebbero doverli riscaricare.",
+  },
+  "macos.device-updates": {
+    en: "iPhone and iPad system updates",
+    name: "Aggiornamenti di sistema di iPhone e iPad",
+    description:
+      "File di installazione di iOS e iPadOS (.ipsw) scaricati per aggiornare o ripristinare un dispositivo da questo computer, vecchi di almeno 14 giorni. Il dispositivo non viene toccato; il file viene riscaricato se serve.",
   },
   "macos.xcode-derived-data": {
     en: "Xcode DerivedData",
@@ -269,7 +371,7 @@ export const RULES_IT: Record<string, RuleText> = {
   "macos.homebrew-cache": {
     en: "Homebrew downloads",
     name: "Download di Homebrew",
-    description: "Installer scaricati da Homebrew. Le formule installate non vengono toccate.",
+    description: "Programmi di installazione scaricati da Homebrew. Le formule installate non vengono toccate.",
   },
   "macos.cocoapods-cache": {
     en: "CocoaPods cache",
@@ -310,10 +412,10 @@ export const RULES_IT: Record<string, RuleText> = {
   },
   "macos.downloaded-installers": {
     en: "Installers in Downloads",
-    name: "Installer in Download",
+    name: "Programmi di installazione in Download",
     description:
-      "Immagini disco e pacchetti di installazione (.dmg, .pkg, .xip) scaricati più di 14 giorni fa. Una volta installata l'app, il suo installer non serve più.",
-    note: "Tieni gli installer delle app che non potresti riscaricare.",
+      "Immagini disco e pacchetti di installazione (.dmg, .pkg, .xip) scaricati più di 14 giorni fa. Una volta installata l'app, il programma di installazione non serve più.",
+    note: "Tieni i programmi di installazione delle app che non potresti riscaricare.",
   },
 
   // ── Linux ──
@@ -335,6 +437,33 @@ export const RULES_IT: Record<string, RuleText> = {
     description:
       "I tuoi file nella cartella temporanea non toccati da 7 giorni. I file degli altri utenti non vengono mai toccati.",
   },
+  "linux.browser-caches": {
+    en: "Browser caches",
+    name: "Cache dei browser",
+    description:
+      "Copie di pagine web e immagini tenute dai browser (Chrome, Chromium, Edge, Brave, Firefox, Opera, Vivaldi). Vengono riscaricate mentre navighi, quindi le prime visite sono più lente. Preferiti, cronologia, cookie, password e schede aperte non vengono toccati.",
+    note: "Chiudi prima il browser.",
+  },
+  "linux.spotify-cache": {
+    en: "Spotify cache",
+    name: "Cache di Spotify",
+    description:
+      "Musica e immagini che Spotify conserva dopo l'ascolto. Spotify le riscarica quando ascolti.",
+    note: "Chiudi prima Spotify. I brani scaricati per l'ascolto offline sono altrove, ma alcune versioni potrebbero doverli riscaricare.",
+  },
+  "linux.steam-shader-cache": {
+    en: "Steam shader cache",
+    name: "Cache degli shader di Steam",
+    description:
+      "Shader grafici compilati, una cartella per gioco. Steam li riscarica o li ricrea; il primo avvio di un gioco dopo può essere più lento e avere brevi scatti. Per i giochi Windows la cartella può contenere anche video convertiti: finché Steam non li riscarica, alcune scene potrebbero non vedersi.",
+    note: "Chiudi prima Steam. Giochi e salvataggi non vengono toccati.",
+  },
+  "linux.zoom-logs": {
+    en: "Zoom logs",
+    name: "Log di Zoom",
+    description:
+      "File di log scritti da Zoom. Sono proposti solo quelli più vecchi di 7 giorni.",
+  },
   "linux.npm-cache": {
     en: "npm cache",
     name: "Cache di npm",
@@ -351,7 +480,7 @@ export const RULES_IT: Record<string, RuleText> = {
   "linux.homebrew-cache": {
     en: "Homebrew downloads",
     name: "Download di Homebrew",
-    description: "Installer scaricati da Homebrew su Linux. Le formule installate non vengono toccate.",
+    description: "Programmi di installazione scaricati da Homebrew su Linux. Le formule installate non vengono toccate.",
   },
   "linux.go-build-cache": {
     en: "Go build cache",
@@ -410,8 +539,33 @@ export const RULES_IT: Record<string, RuleText> = {
     en: "Browser caches",
     name: "Cache dei browser",
     description:
-      "Cache web di Chrome ed Edge (profilo predefinito). Cronologia, cookie e password non vengono toccati.",
+      "Copie di pagine web e immagini tenute dai browser (Chrome, Edge, Brave, Firefox, Opera, Vivaldi). Vengono riscaricate mentre navighi, quindi le prime visite sono più lente. Preferiti, cronologia, cookie, password e schede aperte non vengono toccati.",
     note: "Chiudi prima il browser.",
+  },
+  "windows.spotify-cache": {
+    en: "Spotify cache",
+    name: "Cache di Spotify",
+    description:
+      "Musica e immagini che Spotify conserva dopo l'ascolto. Spotify le riscarica quando ascolti.",
+    note: "Chiudi prima Spotify. I brani scaricati per l'ascolto offline sono altrove, ma alcune versioni potrebbero doverli riscaricare.",
+  },
+  "windows.zoom-logs": {
+    en: "Zoom logs",
+    name: "Log di Zoom",
+    description:
+      "File di log scritti da Zoom. Sono proposti solo quelli più vecchi di 7 giorni.",
+  },
+  "windows.squirrel-temp": {
+    en: "App installer leftovers (SquirrelTemp)",
+    name: "Resti di installazioni di app (SquirrelTemp)",
+    description:
+      "File temporanei lasciati dal programma di installazione che Slack, Discord e altre app usano per installarsi e aggiornarsi. Sono proposti solo gli elementi non toccati da 14 giorni; le app installate non vengono toccate.",
+  },
+  "windows.device-updates": {
+    en: "iPhone and iPad system updates",
+    name: "Aggiornamenti di sistema di iPhone e iPad",
+    description:
+      "File di installazione di iOS e iPadOS (.ipsw) scaricati per aggiornare o ripristinare un dispositivo da questo computer, vecchi di almeno 14 giorni. Il dispositivo non viene toccato; il file viene riscaricato se serve.",
   },
   "windows.npm-cache": {
     en: "npm cache",
@@ -460,10 +614,10 @@ export const RULES_IT: Record<string, RuleText> = {
   },
   "windows.downloaded-installers": {
     en: "Installers in Downloads",
-    name: "Installer in Download",
+    name: "Programmi di installazione in Download",
     description:
-      "Programmi di installazione e pacchetti (.msi, .msix, file .exe di setup e installer) scaricati più di 14 giorni fa. Una volta installata l'app, il suo installer non serve più.",
-    note: "Tieni gli installer delle app che non potresti riscaricare.",
+      "Programmi di installazione e pacchetti (.msi, .msix, file .exe di installazione) scaricati più di 14 giorni fa. Una volta installata l'app, il programma di installazione non serve più.",
+    note: "Tieni i programmi di installazione delle app che non potresti riscaricare.",
   },
 };
 

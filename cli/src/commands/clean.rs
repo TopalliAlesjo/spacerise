@@ -13,7 +13,8 @@ use serde::Serialize;
 use spacerise_core::analyze::Item;
 use spacerise_core::clean::journal::Journal;
 use spacerise_core::clean::{
-    CleanOptions, CleanPlan, CleanReport, Mode, Outcome, PlanSummary, execute, items_for_paths,
+    CleanOptions, CleanPlan, CleanProgress, CleanReport, Mode, Outcome, PlanSummary,
+    execute_logged, items_for_paths,
 };
 use spacerise_core::rules::Risk;
 use spacerise_core::safety::{Origin, SafetyGuard};
@@ -146,7 +147,7 @@ pub fn run_clean(args: &CleanArgs, json: bool) -> Result<ExitCode> {
 
 /// Until a real clean starts, output nobody reads means a preview nobody saw: that ends the
 /// program with an error, before anything is changed.
-fn expect_preview(safety: &SafetyArgs) {
+pub(super) fn expect_preview(safety: &SafetyArgs) {
     on_closed_output(u8::from(!safety.dry_run));
 }
 
@@ -279,7 +280,7 @@ fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCod
     let Request {
         items,
         missing,
-        mut to_verify,
+        to_verify,
         all,
         origin,
     } = request;
@@ -288,6 +289,19 @@ fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCod
     if safety.force {
         plan.force(&guard);
     }
+    run_prepared(plan, &guard, missing, to_verify, all, safety, json)
+}
+
+/// Shows a plan, asks, and carries it out.
+pub(super) fn run_prepared(
+    plan: CleanPlan,
+    guard: &SafetyGuard,
+    missing: &[PathBuf],
+    mut to_verify: Vec<verify::Row>,
+    all: bool,
+    safety: &SafetyArgs,
+    json: bool,
+) -> Result<ExitCode> {
     let summary = plan.summary();
     to_verify.extend(verify::from_refused(plan.refused()));
     let print_json = |report: Option<&CleanReport>| {
@@ -344,7 +358,7 @@ fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCod
         confirm_permanent: safety.permanent,
     };
     let status = StatusLine::new(!json);
-    let report = execute(&plan, options, &guard, &CancelToken::new(), |p| {
+    let show = |p: &CleanProgress| {
         if p.done < p.total {
             status.update(&format!(
                 "Cleaning {}/{}… {}",
@@ -353,12 +367,15 @@ fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCod
                 short_path(&p.current)
             ));
         }
-    });
+    };
+    let journal = Journal::default_location();
+    let cancel = CancelToken::new();
+    let (report, logged) = execute_logged(&plan, options, guard, &cancel, journal, "cli", show);
     status.clear();
     let failed = report.failed > 0 || report.cleaned == 0;
     // The clean is done: from here a closed output only hides the report.
     on_closed_output(u8::from(failed));
-    if let Err(e) = Journal::default_location().and_then(|j| j.append("cli", &report)) {
+    if let Err(e) = logged {
         errln!(
             "warning: could not write the clean log: {}",
             safe(&e.to_string())
@@ -532,6 +549,9 @@ fn print_report(report: &CleanReport) {
     }
     if report.mode == Mode::Trash && report.cleaned > 0 {
         outln!("The space is freed when you empty the trash; until then you can restore them.");
+        if let Some(id) = &report.id {
+            outln!("Undo: spacerise undo {id}");
+        }
     }
 }
 
@@ -541,6 +561,7 @@ mod tests {
 
     fn report(mode: Mode, cleaned: usize) -> CleanReport {
         CleanReport {
+            id: None,
             mode,
             started_at: 0,
             duration_ms: 0,

@@ -117,6 +117,16 @@ fn is_unlisted_cloud_folder(md: &std::fs::Metadata) -> bool {
 
 /// Measures `path` and inspects everything inside it, in one walk.
 pub fn inspect(path: &Path, cancel: &CancelToken) -> Result<Inspection> {
+    inspect_with(path, cancel, 0)
+}
+
+/// [`inspect`] with a number of threads (0: as many as the CPUs suggest), for callers that
+/// inspect many paths side by side.
+pub(crate) fn inspect_with(
+    path: &Path,
+    cancel: &CancelToken,
+    threads: usize,
+) -> Result<Inspection> {
     cancel.check()?;
     let own = fingerprint(path)?;
     let md = std::fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
@@ -124,7 +134,11 @@ pub fn inspect(path: &Path, cancel: &CancelToken) -> Result<Inspection> {
         return Ok(inspect_single(path, &md, own));
     }
 
-    let tree = scan(&ScanOptions::new(path), cancel, |_| {})?;
+    let options = ScanOptions {
+        threads,
+        ..ScanOptions::new(path)
+    };
+    let tree = scan(&options, cancel, |_| {})?;
     let root = tree.root().ok_or_else(|| {
         Error::io(
             path,
@@ -259,6 +273,16 @@ fn mounted_inside(path: &Path) -> Option<PathBuf> {
     let real = path.canonicalize().ok()?;
     let table = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
     mount_points(&table).find(|m| *m != real && m.starts_with(&real))
+}
+
+/// Every mount point of a Linux system: bind mounts have the device number of their disk, so
+/// nothing else tells them apart. Empty on other systems.
+pub(crate) fn all_mount_points() -> Vec<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    mount_points(&table).collect()
 }
 
 /// Mount points of a Linux `mountinfo` table (fifth field; spaces are written as `\040`).

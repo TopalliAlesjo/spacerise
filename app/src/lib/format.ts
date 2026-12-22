@@ -91,6 +91,11 @@ export function shortPath(path: string, home: string | null | undefined): string
   return path;
 }
 
+/** A chosen folder, with the home folder by name: a bare "~" says little. */
+export function folderName(path: string, home: string | null | undefined): string {
+  return path === home ? t("Home folder") : shortPath(path, home);
+}
+
 /** Shortens text by cutting the middle, keeping the start and the (more telling) end. */
 export function middleEllipsis(text: string, max: number): string {
   if (text.length <= max || max < 5) return text;

@@ -28,12 +28,20 @@ desktop app (in English and Italian) and a command-line tool built on the same R
   a million files in about two seconds on a modern SSD. Find anything by name, and see what
   grew since your last scan.
 - **Find** what is safe to remove: app caches, `node_modules`, Rust `target/`, Xcode
-  DerivedData, package manager caches, Docker leftovers, old logs, large and old files, and
-  duplicates.
+  DerivedData, package manager caches, Docker leftovers, old logs, large and old files,
+  duplicates, and empty folders.
 - **Free** space knowing exactly what will happen. Files go to the trash, every clean is
-  previewed, and system folders are never touched.
+  previewed, and system folders are never touched. Changed your mind? **Undo** puts it all back.
+- **Uninstall apps:** every installed app with its size, its data and when you last used it. On
+  macOS Spacerise moves an app, and the data that is certainly its own, to the trash after the
+  usual preview. On Windows and Linux it opens the system's own page for uninstalling.
 - **Clean up after uninstalled apps:** find the data folders that apps left behind when you
   removed them, conservatively (nothing of an app that is still installed).
+- **Who does this DLL belong to?** Spacerise never removes DLLs and drivers, but it helps you check
+  them: maker, product, version, processor, whether a signature is present, the app or project its
+  folder belongs to, and the programs near it that use it. The file is only read, never loaded.
+- **Watch your free space:** see how it changed over time on each disk, and export the space map
+  as CSV.
 - **Free memory** the honest way: see which apps use your RAM and quit the ones you don't
   need, gracefully, so they can still ask you to save (macOS and Windows). Turn off programs
   that start by themselves (Xbox Game Bar, updaters, chat apps, ...), reversibly.
@@ -76,7 +84,9 @@ Cleaning tools can do damage. Spacerise is built so that the safe path is the on
 easy path.
 
 1. **The trash first.** Files and folders are moved to the system trash, so you can restore
-   them. Permanent deletion is a separate choice, and you have to type `DELETE` to confirm it.
+   them. Spacerise can also put a whole clean back for you: **Undo** right after a clean or in
+   History, or `spacerise undo`. It never replaces anything that is at the original place by then.
+   Permanent deletion is a separate choice, and you have to type `DELETE` to confirm it.
 2. **You always see the plan.** Before anything happens you get the exact list of paths and
    sizes, and you can expand any folder to see every file. A **dry run** shows the result
    without changing anything.
@@ -92,7 +102,9 @@ easy path.
    - passwords and keys: keychains, `~/.ssh`, `~/.gnupg`, cloud CLI tokens, …
    - your photo and music libraries, Mail, Messages, iCloud Drive
    - other disks, and folders with a disk mounted or an unreadable folder inside
-   - app data, except the cache folders that a cleaning rule names
+   - app data, except the cache folders that a cleaning rule names and, when you uninstall an
+     app, the folders named exactly after that app
+   - Apple's own apps, apps that are running, and apps installed for all users
    - anything in a git repository that is not ignored by `.gitignore`, and `.git` itself
    - anything that changed since you reviewed it: for what you pick by hand and for **Review**
      and **Caution** items, the number of files, their total size and the newest date must be the
@@ -102,13 +114,15 @@ easy path.
 
    If you really mean it, **Force** (one click and a confirmation, or `--force`) cleans items
    skipped for being in (or containing) a git repository, being app data, having changed or
-   being cloud-only. The other protections, DLLs included, can never be overridden.
+   being cloud-only. The other protections, DLLs included, can never be overridden, and
+   uninstalling an app has no Force and no permanent deletion.
 4. **Careful scanning.** Symbolic links are never followed. Hard links are counted once.
    Other disks mounted inside a folder are not entered. Cloud files (iCloud, OneDrive,
    Dropbox) that are not on your disk are **never downloaded**: they are marked "cloud only".
 5. **Risk levels.** Each cleaning rule is marked **Safe**, **Review** or **Caution**. Only
    Safe items are pre-selected, and permanent actions (such as Docker prune) never are.
 6. **A log of every clean.** What, when and how much, kept on your computer (`spacerise history`).
+   A clean cut short by a crash or a power cut is there too, and can be undone.
 7. **No admin rights, ever.** Spacerise never asks for `sudo` or administrator access.
 
 The design choices behind all this are in [DECISIONS.md](DECISIONS.md), and the safety
@@ -117,13 +131,28 @@ tests are in [`core/tests/safety.rs`](core/tests/safety.rs).
 ## Privacy
 
 Spacerise works **100% offline**. It has **no telemetry, no analytics, no crash reporting
-and no update checks**, and it sends **no data** to any server. Besides opening Finder,
-Explorer or System Settings when you click a button that says so, the only programs it ever
-starts are Docker and Xcode's `simctl` (to ask them about their own data), Spotlight's `mdfind`
-on macOS (to list the installed apps when looking for leftovers) and the system's own tools to
-turn startup programs off or stop them (`launchctl`, `systemctl --user`, `taskkill`).
-To show what changed between scans it keeps the sizes of the larger folders on your computer;
-this can be turned off and deleted in Settings.
+and no update checks**, and it sends **no data** to any server.
+
+The only programs it ever starts are:
+
+- Finder, Explorer or your file manager, System Settings, the Windows page for installed apps, or
+  your Linux software centre, when you click a button that opens them
+- Docker and Xcode's `simctl` (through `xcrun`), to ask about their own data and to clean it if you
+  say so
+- on macOS, Spotlight's `mdfind`, to list the installed apps, when you last used them, and other copies of
+  an app (if it does not answer, the data of an app you uninstall stays)
+- on Linux, `dpkg-query` or `rpm`, to find out which package an app comes from
+- when you quit or stop a program, or turn a startup program off or on: `osascript` and `launchctl`
+  (macOS), `taskkill` (Windows), `systemctl --user` (Linux)
+
+What it stores stays on your computer:
+
+- the log of your cleans, with where each item is in the trash, so that it can be put back
+- the sizes of the larger folders after each scan, to show what changed
+- the free space of each disk (at most one point every 6 hours, kept 400 days), to draw the trend
+- your settings, such as the folders you protected
+
+Scan history and free space can be turned off and deleted in Settings.
 
 ## Command line
 
@@ -137,15 +166,23 @@ spacerise clean --category package-cache          # asks before moving to the tr
 spacerise duplicates ~/Pictures
 spacerise large ~ --min-size 1GB --type video
 spacerise old --months 6                # Downloads and Desktop
+spacerise empty ~/Documents             # folders with nothing in them
 spacerise remove ~/Downloads/old.iso    # previewed, moved to the trash
+spacerise inspect helper.dll            # who a DLL or driver belongs to
+spacerise apps                          # installed apps, largest first
+spacerise uninstall "Some App" --dry-run          # what would go: the app and its own data
+spacerise uninstall com.vendor.App      # macOS: preview, confirm, move to the trash
 spacerise memory                        # RAM use and the apps using the most
 spacerise startup list                  # programs that start by themselves
 spacerise startup disable <id>          # turn one off (reversible: startup enable)
-spacerise history
+spacerise history                       # past cleans, their ids, and what can be put back
+spacerise undo                          # put back what the last clean moved to the trash
+spacerise undo 3a63ea79 --yes           # another clean, without asking
 ```
 
-Every command accepts `--json` for scripts. `clean` and `remove` need `--yes` when they
-are not run in a terminal, and `--permanent` to skip the trash. DLLs and drivers are listed as
+Every command accepts `--json` for scripts. `clean`, `remove`, `uninstall` and `undo`
+need `--yes` when they are not run in a terminal. `clean` and `remove` skip the trash with
+`--permanent`. DLLs and drivers are listed as
 "to verify" and never removed, whatever the options.
 
 Exit codes: `0` when the command did what was asked (previews included), `1` when it failed, when
@@ -155,17 +192,19 @@ an item could not be cleaned or when nothing asked for could be, `2` for wrong a
 
 | Category | Examples |
 |---|---|
-| System & app caches | `~/Library/Caches` (macOS), `%TEMP%`, Explorer thumbnails (Windows), `~/.cache` (Linux, XDG-aware) |
-| Developer artifacts | `node_modules`, Rust `target/`, `__pycache__`, `.venv`, `.gradle`, `.next`, `.svelte-kit`, `.nuxt`, `.turbo`, Gradle/Flutter `build/`, Swift `.build`, Xcode DerivedData and caches, unavailable iOS simulators, and more |
+| System & app caches | browsers (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc) in every profile, Slack, Discord, Teams, Spotify, VS Code, Cursor, Steam shaders, `~/Library/Caches` (macOS), `%TEMP%`, Explorer thumbnails (Windows), `~/.cache` (Linux, XDG-aware) |
+| Developer artifacts | `node_modules`, Rust `target/`, `__pycache__`, `.venv`, `.gradle`, `.next`, `.svelte-kit`, `.nuxt`, `.turbo`, Gradle/Flutter `build/`, Swift `.build`, Xcode DerivedData and caches, unavailable iOS simulators, Android emulator snapshots, AI models (Hugging Face, Ollama, LM Studio, PyTorch), and more |
 | Package caches | npm, pnpm, Yarn, Bun, pip, uv, Poetry, Cargo, Homebrew, Go, Deno, Composer, NuGet, Gradle, Maven, CocoaPods, Playwright and Puppeteer browsers |
 | Docker | unused images, stopped containers, build cache, unused volumes (via `docker system df`) |
-| Logs | old app logs and crash reports |
+| Logs | old app logs and crash reports, logs of JetBrains IDEs and Android Studio |
 | Old downloads | installers left in Downloads for more than 14 days (`.dmg`, `.pkg`, `.msi`, setup `.exe`, `.deb`, `.rpm`) |
 | App leftovers | data of apps that are no longer installed: `~/Library/Containers` and Application Support on macOS, unused AppData folders on Windows, Flatpak and Snap data on Linux |
 | Trash | size of the trash, with an option to empty it |
 
-Plus **large files** (any size threshold), **old files** in Downloads and Desktop, and
-**duplicates** (size, then partial hash, then full BLAKE3 hash).
+Plus **large files** (any size threshold), **old files** in Downloads and Desktop,
+**duplicates** (size, then partial hash, then full BLAKE3 hash), and **empty folders** (leaving out
+hidden folders, projects, repositories, databases and every other place where software may expect its
+folder to be).
 
 Rules are plain TOML files in [`core/rules/`](core/rules), one per OS. Adding one is a small
 pull request: see [CONTRIBUTING.md](CONTRIBUTING.md).

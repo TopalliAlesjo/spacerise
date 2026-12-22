@@ -31,18 +31,88 @@ risk = "safe"
 paths = ["{localappdata}/D3DSCache/*"]
 
 [[rule]]
+# On Windows the cache is inside the profile, next to history and cookies: only the cache folders
+# are named. `Service Worker` holds the offline data of web apps, so it stays.
 id = "windows.browser-caches"
 name = "Browser caches"
-description = "Web caches of Chrome and Edge (default profile). Browsing history, cookies and passwords are not touched."
+description = "Copies of web pages and images kept by your browsers (Chrome, Edge, Brave, Firefox, Opera, Vivaldi). They are downloaded again as you browse, so the first visits are slower. Bookmarks, history, cookies, passwords and open tabs are not touched."
 category = "system-cache"
 risk = "safe"
 paths = [
   "{localappdata}/Google/Chrome/User Data/Default/Cache",
   "{localappdata}/Google/Chrome/User Data/Default/Code Cache",
+  "{localappdata}/Google/Chrome/User Data/Default/GPUCache",
+  "{localappdata}/Google/Chrome/User Data/Profile */Cache",
+  "{localappdata}/Google/Chrome/User Data/Profile */Code Cache",
+  "{localappdata}/Google/Chrome/User Data/Profile */GPUCache",
   "{localappdata}/Microsoft/Edge/User Data/Default/Cache",
   "{localappdata}/Microsoft/Edge/User Data/Default/Code Cache",
+  "{localappdata}/Microsoft/Edge/User Data/Default/GPUCache",
+  "{localappdata}/Microsoft/Edge/User Data/Profile */Cache",
+  "{localappdata}/Microsoft/Edge/User Data/Profile */Code Cache",
+  "{localappdata}/Microsoft/Edge/User Data/Profile */GPUCache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Default/Cache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Default/Code Cache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Default/GPUCache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Profile */Cache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Profile */Code Cache",
+  "{localappdata}/BraveSoftware/Brave-Browser/User Data/Profile */GPUCache",
+  "{localappdata}/Vivaldi/User Data/Default/Cache",
+  "{localappdata}/Vivaldi/User Data/Default/Code Cache",
+  "{localappdata}/Vivaldi/User Data/Default/GPUCache",
+  "{localappdata}/Vivaldi/User Data/Profile */Cache",
+  "{localappdata}/Vivaldi/User Data/Profile */Code Cache",
+  "{localappdata}/Vivaldi/User Data/Profile */GPUCache",
+  "{localappdata}/Opera Software/Opera Stable/Cache",
+  "{localappdata}/Opera Software/Opera Stable/Default/Cache",
+  "{localappdata}/Mozilla/Firefox/Profiles/*/cache2",
 ]
 note = "Close the browser first."
+
+# ── Media, chat and installers ────────────────────────────────────────────────
+
+[[rule]]
+# Offline songs are in `Storage` or `PersistentCache`, which are never listed.
+id = "windows.spotify-cache"
+name = "Spotify cache"
+description = "Music and images Spotify keeps after you play them. Spotify downloads them again when you listen."
+category = "system-cache"
+risk = "review"
+paths = ["{localappdata}/Spotify/Data"]
+note = "Quit Spotify first. Songs downloaded for offline listening are kept elsewhere, but some versions may have to download them again."
+
+[[rule]]
+id = "windows.zoom-logs"
+name = "Zoom logs"
+description = "Log files written by Zoom. Only logs older than 7 days are offered."
+category = "logs"
+risk = "safe"
+paths = ["{appdata}/Zoom/logs/*"]
+min_age_days = 7
+
+[[rule]]
+# `%LOCALAPPDATA%/Package Cache` is not listed: Windows needs it to repair and remove programs.
+id = "windows.squirrel-temp"
+name = "App installer leftovers (SquirrelTemp)"
+description = "Temporary files left by the installer that Slack, Discord and other apps use to install and update themselves. Only items untouched for 14 days are offered; the installed apps are not affected."
+category = "system-cache"
+risk = "safe"
+paths = ["{localappdata}/SquirrelTemp/*"]
+min_age_days = 14
+
+# ── iPhone and iPad ───────────────────────────────────────────────────────────
+
+[[rule]]
+id = "windows.device-updates"
+name = "iPhone and iPad system updates"
+description = "iOS and iPadOS installers (.ipsw) downloaded to update or restore a device from this computer, at least 14 days old. The device itself is not affected; the file is downloaded again if you need it."
+category = "downloads"
+risk = "review"
+paths = [
+  "{appdata}/Apple Computer/iTunes/iPhone Software Updates/*.ipsw",
+  "{appdata}/Apple Computer/iTunes/iPad Software Updates/*.ipsw",
+]
+min_age_days = 14
 
 # ── Package manager caches ────────────────────────────────────────────────────
 

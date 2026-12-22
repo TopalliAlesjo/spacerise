@@ -5,16 +5,17 @@
   import StartupList from "../components/StartupList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatPercent } from "../lib/format";
-  import { ui } from "../lib/app.svelte";
+  import { memoryOptions, ui } from "../lib/app.svelte";
 
   let report = $state<api.MemoryReport | null>(null);
   let error = $state("");
   let showBackground = $state(false);
   let confirming = $state<api.AppMemory | null>(null);
   let confirmAction = $state<"quit" | "stop">("quit");
-  let tab = $state<"apps" | "startup">("apps");
+  const tab = $derived(memoryOptions.tab);
   let quitting = $state("");
   let message = $state("");
+  let failed = $state(false);
   let dialog = $state<HTMLDialogElement>();
 
   async function refresh() {
@@ -47,6 +48,7 @@
   );
 
   function ask(app: api.AppMemory, action: "quit" | "stop") {
+    if (quitting === app.name) return;
     confirmAction = action;
     confirming = app;
   }
@@ -59,17 +61,19 @@
     confirming = null;
     quitting = app.name;
     message = "";
+    failed = false;
     try {
       if (action === "stop") {
         await api.stopApplication(app);
-        message = t("{name} was stopped. If it starts again by itself, turn it off in Startup & background.", { name: app.name });
+        message = t("{name} was stopped. If it starts again by itself, turn it off in Startup.", { name: app.name });
       } else {
         await api.quitApplication(app);
         message = t("{name} was asked to quit. If it has unsaved work, check its window.", { name: app.name });
       }
       setTimeout(refresh, 1500);
     } catch (e) {
-      message = tb(api.errorMessage(e));
+      failed = true;
+      message = t(action === "stop" ? "Could not stop {name}: {error}" : "Could not quit {name}: {error}", { name: app.name, error: tb(api.errorMessage(e)) });
     } finally {
       quitting = "";
     }
@@ -104,8 +108,8 @@
     </div>
 
     <div class="tabs" role="group" aria-label={t("Memory")}>
-      <button aria-pressed={tab === "apps"} class:active={tab === "apps"} onclick={() => (tab = "apps")}>{t("Running apps")}</button>
-      <button aria-pressed={tab === "startup"} class:active={tab === "startup"} onclick={() => (tab = "startup")}>{t("Startup & background")}</button>
+      <button aria-pressed={tab === "apps"} class:active={tab === "apps"} onclick={() => (memoryOptions.tab = "apps")}>{t("Running apps")}</button>
+      <button aria-pressed={tab === "startup"} class:active={tab === "startup"} onclick={() => (memoryOptions.tab = "startup")}>{t("Startup")}</button>
     </div>
 
     {#if tab === "startup"}
@@ -118,7 +122,7 @@
       {/if}
     </div>
 
-    {#if message}<p class="note" role="status"><Icon name="check" size={14} /> {message}</p>{/if}
+    {#if message}<p class="note" class:failed role={failed ? "alert" : "status"}><Icon name={failed ? "alert" : "check"} size={14} /> {message}</p>{/if}
 
     <ul class="card apps">
       {#each apps as app (app.name)}
@@ -129,11 +133,11 @@
           <span class="procs muted">{app.pids.length > 1 ? t("{count} processes", { count: app.pids.length }) : ""}</span>
           <span class="action">
             {#if app.canQuit}
-              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "quit")}>
+              <button class="btn small" aria-disabled={quitting === app.name} aria-label={t("Quit {name}", { name: app.name })} onclick={() => ask(app, "quit")}>
                 {quitting === app.name ? t("Quitting…") : t("Quit")}
               </button>
             {:else if app.canStop}
-              <button class="btn small" disabled={quitting === app.name} onclick={() => ask(app, "stop")} title={tb(app.note ?? "")}>
+              <button class="btn small" aria-disabled={quitting === app.name} aria-label={t("Stop {name}", { name: app.name })} onclick={() => ask(app, "stop")} title={tb(app.note ?? "")}>
                 {quitting === app.name ? t("Stopping…") : t("Stop")}
               </button>
             {:else}
@@ -161,7 +165,7 @@
       <h2 id="quit-title">{t(confirmAction === "stop" ? "Stop {name}?" : "Quit {name}?", { name: confirming.name })}</h2>
       <p class="muted">
         {#if confirmAction === "stop"}
-          {t("{name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it off in Startup & background to stop it for good.", { name: confirming.name })}
+          {t("{name} will be asked to stop now. If it is set to start by itself, it may come back later: turn it off in Startup to stop it for good.", { name: confirming.name })}
         {:else}
           {t("{name} will be asked to quit, like choosing Quit in its menu. If you have unsaved work, it will ask you first.", { name: confirming.name })}
         {/if}
@@ -355,6 +359,10 @@
     margin: 0;
     color: var(--safe);
     font-size: 13px;
+  }
+
+  .note.failed {
+    color: var(--danger);
   }
 
   .explain {

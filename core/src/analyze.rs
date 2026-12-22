@@ -479,10 +479,8 @@ fn owned_by(_md: &std::fs::Metadata, _owner: Option<u32>) -> bool {
 /// Expands a `paths` rule into existing, user-owned, non-symlink paths.
 fn expand_paths(rule: &Rule, vars: &PathVars, owner: Option<u32>) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for pattern in &rule.paths {
-        let Some(full) = vars.expand(pattern) else {
-            continue;
-        };
+    let patterns = rule.paths.iter();
+    for full in patterns.flat_map(|p| vars.expand_folders(p, &rule.exclude)) {
         let last = full
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -597,7 +595,10 @@ fn rank(rule: &Rule) -> u8 {
         4
     } else if rule.provider.is_some() {
         0
-    } else if rule.paths.iter().any(|p| glob::has_wildcard(p)) {
+    } else if rule.paths.iter().any(|p| {
+        // A wildcard folder in the middle still names exactly what goes.
+        glob::has_wildcard(p.rsplit(['/', '\\']).next().unwrap_or(p))
+    }) {
         3
     } else if rule.dir_name.is_some() {
         2
@@ -660,7 +661,7 @@ fn any_exists(dir: &Path, names: &[String]) -> bool {
 }
 
 /// Folders that are never searched for projects: app data, caches, the trash.
-fn search_prune_list(vars: &PathVars) -> HashSet<PathBuf> {
+pub(crate) fn search_prune_list(vars: &PathVars) -> HashSet<PathBuf> {
     let mut prune: HashSet<PathBuf> = [
         "library",
         "cache",
@@ -686,7 +687,7 @@ fn search_prune_list(vars: &PathVars) -> HashSet<PathBuf> {
 
 /// Whether a folder is an installed app, or the code inside one: a macOS bundle, or the
 /// `resources/app` of an Electron app. What looks like a project there is part of the app.
-fn is_installed_app(dir: &Path) -> bool {
+pub(crate) fn is_installed_app(dir: &Path) -> bool {
     let name = |p: Option<&Path>| {
         p.and_then(Path::file_name)
             .map(|n| n.to_string_lossy().to_ascii_lowercase())

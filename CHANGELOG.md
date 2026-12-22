@@ -4,6 +4,53 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0]
+
+### Added
+
+- Undo a clean: Spacerise puts back what it moved to the trash, from the result of a clean, from
+  History or with `spacerise undo [id]`. Nothing is ever replaced, and a partial undo can be
+  finished later. On macOS it does not need Full Disk Access. Cleans made by earlier versions
+  cannot be undone this way, because they did not note where the items went.
+- `spacerise history` shows the id of each clean and what can still be put back; `--json` has `id`,
+  `restorable` and, per item, `restored`.
+- Applications: installed apps with size, data, version, last use and whether they are running.
+- macOS: uninstall an app together with the data that is certainly its own, to the trash, after the
+  usual preview. It can be undone like any clean.
+- Windows and Linux: open the system's page for uninstalling an app.
+- `spacerise apps` and `spacerise uninstall <name or id>` (`--keep-data`, `--dry-run`, `--yes`,
+  `--list-files`).
+- Overview shows how the free space of each disk changed over time.
+- The space map can export a folder as CSV, three levels deep.
+- Details of a DLL or driver: maker, product, version, processor, signature present or not, owner,
+  and the programs near it that use it (`spacerise inspect`).
+- Empty folders (`spacerise empty`), leaving out hidden folders, projects, repositories, databases and
+  other trees whose empty folders are needed.
+- A clean cut short by a quit, a crash or a power cut shows in History as interrupted and can be undone.
+- Quick actions: find any page or action by typing.
+- Cleaning rules for Slack, Discord, Teams, Spotify, VS Code, Cursor, logs of JetBrains IDEs and
+  Android Studio, Zoom logs, Gradle daemon logs, Steam shaders, SquirrelTemp, Android emulator snapshots, AI
+  models (Hugging Face, Ollama, LM Studio, PyTorch), and iPhone and iPad system updates.
+- Browser caches on macOS and Linux as an item of their own; on Windows also Brave, Firefox, Opera,
+  Vivaldi and every profile.
+- Rule paths may use a wildcard for one folder in the middle.
+
+### Changed
+
+- iPhone and iPad backups are fully protected on Windows too, as they were on macOS.
+- "Cleaned so far" in History leaves out what was put back.
+- A scan or search started while a clean or an undo is running is refused; it used to stop the clean.
+
+### Fixed
+
+- "App caches" on macOS and Linux could offer, marked Safe, the local history of JetBrains IDEs and
+  Android Studio and, on Linux, songs downloaded by Spotify, AI models and the Hugging Face sign-in
+  token.
+- App leftovers no longer offer the `Google` and `JetBrains` folders, which hold local history and
+  scratch files of IDEs.
+- After a power cut during a write, the next clean is no longer lost from the log.
+- A damaged or hostile `Info.plist` can no longer crash Spacerise.
+
 ## [0.4.0]
 
 ### Added

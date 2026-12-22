@@ -338,6 +338,151 @@ risk = "safe"
 paths = ["{home}/.npm/_logs/*"]
 min_age_days = 7
 
+# ── Chat apps and editors ─────────────────────────────────────────────────────
+# Only named cache folders are listed, never whole app folders: settings, messages, sign-ins and
+# offline data (`Service Worker`, `IndexedDB`, `Local Storage`) sit right next to them.
+
+[[rule]]
+id = "common.slack-cache"
+name = "Slack cache"
+description = "Images, files and code that Slack keeps to open faster. Slack downloads them again; your messages, settings and sign-in stay."
+category = "system-cache"
+risk = "safe"
+paths = ["{config}/Slack/Cache", "{config}/Slack/Code Cache", "{config}/Slack/GPUCache"]
+note = "Quit Slack first."
+
+[[rule]]
+id = "common.discord-cache"
+name = "Discord cache"
+description = "Images, videos and code that Discord keeps to open faster. Discord downloads them again; your settings and sign-in stay."
+category = "system-cache"
+risk = "safe"
+paths = ["{config}/discord/Cache", "{config}/discord/Code Cache", "{config}/discord/GPUCache"]
+note = "Quit Discord first."
+
+[[rule]]
+# Classic Teams, then new Teams on Windows. New Teams on macOS keeps its cache in a container
+# together with its data, so it is left alone.
+id = "common.teams-cache"
+name = "Microsoft Teams cache"
+description = "Images, files and code that Teams keeps to open faster. Teams downloads them again, so the next start is slower; your chats and settings stay."
+category = "system-cache"
+risk = "safe"
+paths = [
+  "{config}/Microsoft/Teams/Cache",
+  "{config}/Microsoft/Teams/Code Cache",
+  "{config}/Microsoft/Teams/GPUCache",
+  "{localappdata}/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/WV2Profile_*/Cache",
+  "{localappdata}/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/WV2Profile_*/Code Cache",
+  "{localappdata}/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/WV2Profile_*/GPUCache",
+]
+note = "Quit Teams first, also from the icon near the clock."
+
+[[rule]]
+id = "common.vscode-cache"
+name = "Visual Studio Code cache"
+description = "Compiled code, web pages and downloaded extension packages that VS Code keeps to start faster. VS Code recreates them; your settings, installed extensions and unsaved files stay."
+category = "system-cache"
+risk = "safe"
+paths = [
+  "{config}/Code/Cache",
+  "{config}/Code/CachedData",
+  "{config}/Code/Code Cache",
+  "{config}/Code/GPUCache",
+  "{config}/Code/CachedExtensionVSIXs",
+]
+note = "Quit Visual Studio Code first."
+
+[[rule]]
+id = "common.cursor-cache"
+name = "Cursor cache"
+description = "Compiled code, web pages and downloaded extension packages that Cursor keeps to start faster. Cursor recreates them; your settings, chats, installed extensions and unsaved files stay."
+category = "system-cache"
+risk = "safe"
+paths = [
+  "{config}/Cursor/Cache",
+  "{config}/Cursor/CachedData",
+  "{config}/Cursor/Code Cache",
+  "{config}/Cursor/GPUCache",
+  "{config}/Cursor/CachedExtensionVSIXs",
+]
+note = "Quit Cursor first."
+
+[[rule]]
+# Only the logs. `LocalHistory` (earlier versions of the user's files) is in the same folder and keeps
+# its contents in `caches`: without it the IDE starts a new, empty history. What `index` is needed
+# for is not certain either. Windows and Linux; on macOS the logs are in ~/Library/Logs.
+id = "common.jetbrains-logs"
+name = "JetBrains IDEs and Android Studio logs"
+description = "Log files of the IDEs, one folder per version. Only those not written to for 14 days are offered."
+category = "logs"
+risk = "safe"
+paths = ["{cache}/JetBrains/*/log", "{cache}/Google/AndroidStudio*/log"]
+min_age_days = 14
+
+[[rule]]
+id = "common.gradle-daemon-logs"
+name = "Old Gradle daemon logs"
+description = "Logs of the Gradle background process, one folder per Gradle version. Only versions not used for 14 days are offered; Gradle creates the folder again when needed."
+category = "logs"
+risk = "safe"
+paths = ["{home}/.gradle/daemon/*"]
+min_age_days = 14
+
+[[rule]]
+id = "common.android-emulator-snapshots"
+name = "Android emulator snapshots"
+description = "Saved states that let Android emulators start quickly. The emulators, their apps and data stay, and the next start is a full one."
+category = "dev-artifacts"
+risk = "review"
+paths = ["{home}/.android/avd/*.avd/snapshots"]
+note = "Snapshots you saved yourself are lost. Close the emulator first."
+
+# ── AI models ─────────────────────────────────────────────────────────────────
+# Large, slow to download again, and some may be the user's own: always Review.
+
+[[rule]]
+# `~/.cache/huggingface` also holds the sign-in token: only the downloads in `hub` are listed.
+id = "common.huggingface-models"
+name = "Hugging Face models and datasets"
+description = "AI models and datasets downloaded by Hugging Face tools, each listed on its own. A program that needs one downloads it again, which can be many gigabytes."
+category = "package-cache"
+risk = "review"
+paths = [
+  "{home}/.cache/huggingface/hub/models--*",
+  "{home}/.cache/huggingface/hub/datasets--*",
+  "{home}/.cache/huggingface/hub/spaces--*",
+]
+note = "Keep models that are no longer online or that you have no access to any more."
+
+[[rule]]
+# Models share their files, so they cannot be offered one by one.
+id = "common.ollama-models"
+name = "Ollama models"
+description = "All the AI models downloaded by Ollama. They are not downloaded again by themselves: run `ollama pull` for each one you want back."
+category = "package-cache"
+risk = "review"
+paths = ["{home}/.ollama/models"]
+note = "Models you created yourself with `ollama create` are lost. To remove a single model use `ollama rm`."
+
+[[rule]]
+id = "common.lmstudio-models"
+name = "LM Studio models"
+description = "AI models downloaded by LM Studio, grouped by publisher. They are not downloaded again by themselves: you have to look for them in LM Studio again."
+category = "package-cache"
+risk = "review"
+paths = ["{home}/.lmstudio/models/*", "{home}/.cache/lm-studio/models/*"]
+note = "Model files you copied there yourself are included. Quit LM Studio first."
+
+[[rule]]
+id = "common.torch-hub"
+name = "PyTorch Hub models"
+description = "AI models downloaded by PyTorch. A program that needs one downloads it again."
+category = "package-cache"
+risk = "review"
+paths = ["{home}/.cache/torch/hub"]
+note = "Keep files you put there yourself."
+
 # ── Docker ────────────────────────────────────────────────────────────────────
 
 [[rule]]

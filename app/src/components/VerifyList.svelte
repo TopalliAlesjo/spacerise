@@ -10,12 +10,26 @@
 <script lang="ts">
   import { t, tb, tn } from "../lib/i18n.svelte";
   // DLL files, and folders kept because they contain some: where they are, never selectable.
+  import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
+  import LibraryDetails from "./LibraryDetails.svelte";
+  import WhoUsesButton from "./WhoUsesButton.svelte";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
   import { openTrash, revealLabel, showInFileManager, ui } from "../lib/app.svelte";
   import { isFullPath, needsVerify } from "../lib/verify";
 
   let { entries }: { entries: VerifyEntry[] } = $props();
+
+  const uid = $props.id();
+  const open = new SvelteSet<number>();
+
+  function toggle(i: number) {
+    if (open.has(i)) open.delete(i);
+    else open.add(i);
+  }
+
+  /** The DLL files to look into: the entry itself, or the examples found in the folder. */
+  const filesOf = (entry: VerifyEntry) => (needsVerify(entry.path) && isFullPath(entry.path) ? [entry.path] : entry.examples.filter(isFullPath));
 
   const nameOf = (path: string) => (isFullPath(path) ? shortPath(path, ui.home) : tb(path));
 
@@ -36,6 +50,9 @@
       <div class="row">
         <span class="mono path" title={entry.path}>{nameOf(entry.path)}</span>
         {#if entry.size !== undefined}<span class="muted size">{formatBytes(entry.size)}</span>{/if}
+        {#if filesOf(entry).length > 0}
+          <WhoUsesButton path={entry.path} open={open.has(i)} controls="{uid}-{i}" onToggle={() => toggle(i)} />
+        {/if}
         {#if isFullPath(entry.path)}
           <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {entry.path}" onclick={() => showInFileManager(entry.path)}>
             <Icon name="reveal" size={14} />
@@ -52,6 +69,7 @@
         </span>
         {#if entry.examples.length > 0}<span class="muted mono examples">{exampleText(entry)}</span>{/if}
       {/if}
+      {#if open.has(i)}<LibraryDetails paths={filesOf(entry)} id="{uid}-{i}" />{/if}
     </li>
   {/each}
 </ul>
@@ -65,7 +83,7 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    max-height: 280px;
+    max-height: min(420px, 60vh);
     overflow-y: auto;
   }
 

@@ -1,19 +1,11 @@
-<script lang="ts" module>
-  import type { View } from "../lib/app.svelte";
-
-  export interface NavItem {
-    view: View;
-    label: string;
-    icon: string;
-  }
-</script>
-
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
-  import { ui, setTheme, type Theme } from "../lib/app.svelte";
+  import { NAV_GROUPS, PAGES, ui, setTheme, type Theme } from "../lib/app.svelte";
 
-  let { items }: { items: NavItem[] } = $props();
+  let { onQuickActions }: { onQuickActions: () => void } = $props();
+
+  const mod = $derived(ui.os === "macos" ? "⌘" : "Ctrl+");
 
   const themes: { value: Theme; icon: string; label: string }[] = [
     { value: "system", icon: "monitor", label: "System theme" },
@@ -22,7 +14,7 @@
   ];
 </script>
 
-<nav>
+<nav aria-label={t("Pages")}>
   <div class="brand">
     <svg viewBox="0 0 64 64" aria-hidden="true">
       <rect x="6" y="36" width="14" height="22" rx="4" opacity="0.55" />
@@ -32,20 +24,34 @@
     <span>Spacerise</span>
   </div>
 
-  <ul>
-    {#each items as item (item.view)}
-      <li>
-        <button
-          class:active={ui.view === item.view}
-          aria-current={ui.view === item.view ? "page" : undefined}
-          onclick={() => (ui.view = item.view)}
-        >
-          <Icon name={item.icon} />
-          {t(item.label)}
-        </button>
-      </li>
+  <button class="quick" onclick={onQuickActions} aria-haspopup="dialog" aria-keyshortcuts={ui.os === "macos" ? "Meta+K" : "Control+K"}>
+    <Icon name="search" size={15} />
+    <span>{t("Quick actions")}</span>
+    <kbd aria-hidden="true">{mod}K</kbd>
+  </button>
+
+  <div class="pages">
+    {#each NAV_GROUPS as group, g (group.label)}
+      {#if group.label}<h2 id="nav-{g}">{t(group.label)}</h2>{/if}
+      <ul aria-labelledby={group.label ? `nav-${g}` : undefined}>
+        {#each group.items as item (item.view)}
+          {@const number = PAGES.findIndex((p) => p.view === item.view) + 1}
+          <li>
+            <button
+              class:active={ui.view === item.view}
+              aria-current={ui.view === item.view ? "page" : undefined}
+              aria-keyshortcuts={ui.os === "macos" ? `Meta+${number}` : `Control+${number}`}
+              title="{t(item.label)} ({mod}{number})"
+              onclick={() => (ui.view = item.view)}
+            >
+              <Icon name={item.icon} />
+              {t(item.label)}
+            </button>
+          </li>
+        {/each}
+      </ul>
     {/each}
-  </ul>
+  </div>
 
   <div class="footer">
     <div class="themes" role="group" aria-label={t("Theme")}>
@@ -81,7 +87,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 8px 20px;
+    padding: 0 8px 14px;
     font-size: 17px;
     font-weight: 700;
     letter-spacing: -0.02em;
@@ -91,6 +97,51 @@
     width: 26px;
     height: 26px;
     fill: var(--accent);
+  }
+
+  .quick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 2px 10px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .quick:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .quick span {
+    flex: 1;
+  }
+
+  kbd {
+    font: inherit;
+    font-size: 11px;
+  }
+
+  /* Scrolls by itself if the window is too short, so the footer never covers a page. */
+  .pages {
+    flex: 1;
+    min-height: 0;
+    margin: 0 -4px;
+    padding: 2px 4px;
+    overflow-y: auto;
+  }
+
+  .pages h2 {
+    padding: 12px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
   }
 
   ul {
@@ -127,11 +178,10 @@
   }
 
   .footer {
-    margin-top: auto;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 0 6px;
+    padding: 10px 6px 0;
   }
 
   .themes {
@@ -173,5 +223,42 @@
     margin: 0;
     font-size: 11px;
     color: var(--text-muted);
+  }
+
+  /* Short windows (the smallest is 520px high): everything still fits without scrolling. */
+  @media (max-height: 660px) {
+    nav {
+      padding: 12px 12px 10px;
+    }
+
+    .brand {
+      padding-bottom: 10px;
+    }
+
+    .quick {
+      margin-bottom: 4px;
+      padding-block: 4px;
+    }
+
+    .pages h2 {
+      padding: 6px 10px 2px;
+    }
+
+    ul {
+      gap: 0;
+    }
+
+    li button {
+      padding-block: 4px;
+    }
+
+    .footer {
+      gap: 4px;
+      padding-top: 6px;
+    }
+
+    .version {
+      display: none;
+    }
   }
 </style>

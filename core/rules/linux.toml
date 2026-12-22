@@ -12,6 +12,10 @@ description = "Caches that apps keep in your XDG cache folder (usually ~/.cache)
 category = "system-cache"
 risk = "safe"
 paths = ["{cache}/*"]
+# Not only caches: local history of the user's files (JetBrains, Android Studio in "Google", which
+# no rule offers), offline songs, AI models and the Hugging Face sign-in. For the others their own
+# rules offer what can go.
+exclude = ["JetBrains", "Google", "IntelliJIdea*", "IdeaI*", "PyCharm*", "WebStorm*", "PhpStorm*", "RubyMine*", "CLion*", "GoLand*", "DataGrip*", "Rider*", "AppCode*", "MPS*", "AndroidStudio*", "com.jetbrains.*", "com.google.android.studio*", "spotify", "huggingface", "torch", "lm-studio"]
 note = "Quit apps before cleaning their caches."
 
 [[rule]]
@@ -29,6 +33,56 @@ description = "Your files in the temporary folder that have not been touched for
 category = "system-cache"
 risk = "review"
 paths = ["{temp}/*"]
+min_age_days = 7
+
+# ── Browsers, media and games ─────────────────────────────────────────────────
+# On Linux browsers keep profiles in ~/.config or ~/.mozilla and only caches in ~/.cache.
+
+[[rule]]
+id = "linux.browser-caches"
+name = "Browser caches"
+description = "Copies of web pages and images kept by your browsers (Chrome, Chromium, Edge, Brave, Firefox, Opera, Vivaldi). They are downloaded again as you browse, so the first visits are slower. Bookmarks, history, cookies, passwords and open tabs are not touched."
+category = "system-cache"
+risk = "safe"
+paths = [
+  "{cache}/google-chrome",
+  "{cache}/chromium",
+  "{cache}/microsoft-edge",
+  "{cache}/BraveSoftware/Brave-Browser",
+  "{cache}/mozilla/firefox",
+  "{cache}/opera",
+  "{cache}/vivaldi",
+]
+note = "Close the browser first."
+
+[[rule]]
+# Offline songs are in `Storage` or `PersistentCache`, which are never listed.
+id = "linux.spotify-cache"
+name = "Spotify cache"
+description = "Music and images Spotify keeps after you play them. Spotify downloads them again when you listen."
+category = "system-cache"
+risk = "review"
+paths = ["{cache}/spotify/Data"]
+note = "Quit Spotify first. Songs downloaded for offline listening are kept elsewhere, but some versions may have to download them again."
+
+[[rule]]
+# Review: for Windows games Steam also keeps converted videos here, and it is not certain when it
+# downloads them again.
+id = "linux.steam-shader-cache"
+name = "Steam shader cache"
+description = "Compiled graphics shaders, one folder per game. Steam downloads or rebuilds them; the first launch of a game afterwards can be slower and stutter briefly. For Windows games the folder can also hold converted videos: until Steam downloads them again, some scenes may not play."
+category = "system-cache"
+risk = "review"
+paths = ["{data}/Steam/steamapps/shadercache/*"]
+note = "Quit Steam first. Games and saves are not touched."
+
+[[rule]]
+id = "linux.zoom-logs"
+name = "Zoom logs"
+description = "Log files written by Zoom. Only logs older than 7 days are offered."
+category = "logs"
+risk = "safe"
+paths = ["{home}/.zoom/logs/*"]
 min_age_days = 7
 
 # ── Package manager caches ────────────────────────────────────────────────────

@@ -64,8 +64,8 @@ pub fn set_force_without_asking(value: bool) -> CmdResult<SettingsView> {
     Ok(view(settings))
 }
 
-/// Keep folder sizes after each scan to show what changed. Turning it off also deletes the
-/// sizes kept so far.
+/// Keep folder sizes after each scan, and the free space of each disk, to show what changed.
+/// Turning it off also deletes what was kept so far.
 #[tauri::command]
 pub fn set_keep_scan_history(state: State<'_, AppState>, value: bool) -> CmdResult<SettingsView> {
     let mut settings = Settings::load().map_err(err)?;
@@ -77,11 +77,14 @@ pub fn set_keep_scan_history(state: State<'_, AppState>, value: bool) -> CmdResu
     Ok(view(settings))
 }
 
-/// Deletes the folder sizes kept from earlier scans.
+/// Deletes the folder sizes kept from earlier scans and the free space of each disk.
 #[tauri::command]
 pub fn forget_scan_history(state: State<'_, AppState>) -> CmdResult<()> {
     // What the current scan shows was computed from that history: forget it too.
     *lock(&state.changes) = None;
+    if let Some(history) = spacerise_core::disk_history::DiskHistory::open_default() {
+        history.clear().map_err(err)?;
+    }
     match spacerise_core::snapshot::SnapshotStore::open_default() {
         Some(store) => store.clear().map_err(err),
         None => Ok(()),

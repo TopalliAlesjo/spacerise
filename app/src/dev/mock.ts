@@ -2,7 +2,8 @@
 // It answers the same commands as the Rust side with fake, deterministic data, so the
 // interface can be built and reviewed without touching real files or OS permissions.
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { NodeView, ToVerify, TreemapNode } from "../lib/api";
+import { QUIT_FIRST } from "../lib/api";
+import type { AppView, DiskHistory, EmptyFolder, LibraryInfo, NodeView, RestoreStatus, ToVerify, TreemapNode } from "../lib/api";
 
 interface FakeNode {
   id: number;
@@ -133,7 +134,118 @@ function removeByPath(target: string) {
   }
 }
 
+// ── Scenarios ────────────────────────────────────────────────────────────────
+// Chosen in the address, for example `/?apps=300&disk=full&slow`:
+//   apps=300|empty|error · disk=full · history=none|one · folders=empty|error|many · slow
+//   undo=ok|error · export=error|cancel · dll=error · preview=error · quit=error · refuse
+const scenario = new URLSearchParams(location.search);
+const is = (name: string, value: string) => scenario.get(name) === value;
+
+const DAY = 86_400;
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+/** Pretends the user quits it after the first "Check again". */
+let slackOpen = true;
+let appLists = 0;
+
+function mockApps(): AppView[] {
+  const app = (name: string, size: number, dataSize: number, days: number | null, extra: Partial<AppView> = {}): AppView => ({
+    id: `mock:${name}`,
+    name,
+    version: "4.2.1",
+    publisher: "Example Software",
+    path: `/Applications/${name}.app`,
+    size,
+    dataSize,
+    data:
+      dataSize > 0
+        ? [
+            { path: `/Users/demo/Library/Application Support/${name}`, size: Math.round(dataSize * 0.7) },
+            { path: `/Users/demo/Library/Caches/com.example.${name.replace(/\W/g, "")}`, size: dataSize - Math.round(dataSize * 0.7) },
+          ]
+        : [],
+    lastUsed: days === null ? null : nowSecs() - days * DAY,
+    running: false,
+    removal: "trash",
+    reason: null,
+    startupItems: [],
+    ...extra,
+  });
+  const list = [
+    app("Xcode", 11.8e9, 24.1e9, 3, { publisher: "Apple", version: "16.2" }),
+    app("Slack", 480e6, 1.9e9, 0, slackOpen ? { running: true, removal: "none", reason: QUIT_FIRST } : {}),
+    app("Blender", 1.1e9, 0, 212, { data: [{ path: "/Users/demo/Library/Containers/org.example.blender", size: 0 }], startupItems: ["org.example.updater", "org.example.helper"] }),
+    app("Équipe Notes", 96e6, 12e6, 45),
+    app("Night Sky", 60e6, 0, 30, { dataReason: "Spotlight is off, incomplete or did not answer, so another app could be using this data: it stays" }),
+    app("The Extraordinarily Long Named Photo Editor and Digital Asset Manager Professional Edition 2026", 3.2e9, 640e6, 400, {
+      publisher: "A Company With a Rather Long Name GmbH & Co. KG",
+    }),
+    app("OBS Studio", 390e6, 24e6, null, { removal: "system", path: "C:\\Program Files\\obs-studio", publisher: "OBS Project" }),
+    app("Broken Uninstaller", 39e6, 0, null, { removal: "system" }),
+    app("Safari", 14e6, 310e6, 0, { removal: "none", reason: "made by Apple: remove it in Finder, if macOS allows it", publisher: "Apple" }),
+    app("Company VPN", 210e6, 3e6, 1, { removal: "none", reason: "installed for all users or from the App Store: remove it in Finder" }),
+    app("Windows Game Launcher", 5.4e9, 80e6, 90, { removal: "none", reason: "14 DLL or driver files to verify by hand" }),
+  ];
+  const wanted = Number(scenario.get("apps")) || 0;
+  for (let i = list.length; i < wanted; i++) list.push(app(`Demo app ${i}`, ((i * 7919) % 900) * 1e6 + 1e6, ((i * 104_729) % 400) * 1e6, (i * 37) % 700));
+  return list;
+}
+let apps = is("apps", "empty") ? [] : mockApps();
+let appsFailed = false;
+
+function mockDiskHistory(): DiskHistory[] {
+  if (is("history", "none")) return [];
+  const series = (now: number, total: number, drop: number, count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const back = count - 1 - i;
+      return { time: nowSecs() - back * DAY, available: i === count - 1 ? now : now + drop * (back / (count - 1)) + Math.sin(i * 1.7) * 2.5e9, total };
+    });
+  if (is("history", "one")) return [{ mountPoint: "/", label: "Macintosh HD", points: series(120e9, 494e9, 0, 1) }];
+  return [
+    { mountPoint: "/", label: "Macintosh HD", points: series(is("disk", "full") ? 31e9 : 120e9, 494e9, 12e9, 31) },
+    { mountPoint: "/Volumes/Backup", label: "Backup", points: series(80e9, 1e12, -0.5e9, 2) },
+  ];
+}
+
+const LIBRARIES: [RegExp, Partial<LibraryInfo>][] = [
+  [/ffmpeg|libegl/i, { description: "FFmpeg media library", company: "The FFmpeg Project", product: "FFmpeg", version: "6.1.0", usedBy: ["electron.exe"], hint: "development" }],
+  [/render|physics|audio|codec/i, { description: "Rendering engine", company: "Old Game Studio", product: "Old Game", version: "2.0.4.118", originalName: "RenderCore.dll", signed: "embedded", usedBy: ["OldGame.exe", "Launcher.exe"], ownerApp: "Old Game", hint: "installedApp" }],
+  [/driver|\.sys$|\.cpl$/i, { description: "Printer driver", company: "Example Printers", version: "10.0.1", signed: "embedded", hint: "system" }],
+];
+
+function mockLibrary(path: string): LibraryInfo {
+  const found = LIBRARIES.find(([pattern]) => pattern.test(path.split(/[\\/]/).pop() ?? ""))?.[1] ?? {};
+  return {
+    path, size: 4_300_000, modified: 1_700_000_000, description: null, company: null, product: null, version: null, originalName: null,
+    architecture: "x64", signed: "none", usedBy: [], ownerApp: null, hint: "unknown", ...found,
+  };
+}
+
+function mockEmptyFolders(): EmptyFolder[] {
+  if (is("folders", "empty")) return [];
+  const list: EmptyFolder[] = [
+    { path: "/Users/demo/Documents/New folder", folders: 0, modified: 1_700_000_000 },
+    { path: "/Users/demo/Projects/old-site/assets", folders: 6, modified: 1_690_000_000 },
+    { path: "/Users/demo/Projects/a-client-with-a-very-long-name/2023/deliverables/final version (approved)/exports for print and web", folders: 1, modified: null },
+  ];
+  if (is("folders", "many")) for (let i = 0; i < 1000; i++) list.push({ path: `/Users/demo/Archive/year-${i}/untitled folder`, folders: i % 3, modified: 1_600_000_000 + i * DAY });
+  return list.filter((f) => !cleanedPaths.has(f.path));
+}
+const cleanedPaths = new Set<string>();
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Like the backend: a new long task stops the one before, which then rejects. */
+let operation = 0;
+function beginOperation() {
+  const mine = ++operation;
+  return async (ms: number) => {
+    for (let left = ms; left > 0; left -= 50) {
+      await sleep(Math.min(left, 50));
+      if (mine !== operation) throw "cancelled";
+    }
+  };
+}
 
 let scanned = false;
 let protectedFolders = ["/Users/demo/Pictures/Archive"];
@@ -188,7 +300,7 @@ type Handler = (args: Args) => unknown;
 export const handlers: Record<string, Handler> = {
   engine_info: () => ({ version: "0.1.0-mock", os: "macos" }),
   list_disks: () => [
-    { label: "Macintosh HD", name: "Macintosh HD", mountPoint: "/", scanRoot: "/System/Volumes/Data", fileSystem: "apfs", total: 494e9, available: 120e9, used: 374e9, removable: false },
+    { label: "Macintosh HD", name: "Macintosh HD", mountPoint: "/", scanRoot: "/System/Volumes/Data", fileSystem: "apfs", total: 494e9, available: is("disk", "full") ? 31e9 : 120e9, used: is("disk", "full") ? 463e9 : 374e9, removable: false },
     { label: "Backup", name: "Backup", mountPoint: "/Volumes/Backup", scanRoot: "/Volumes/Backup", fileSystem: "apfs", total: 1e12, available: 80e9, used: 920e9, removable: true },
   ],
   user_folders: () => ({ home: "/Users/demo", downloads: "/Users/demo/Downloads", desktop: "/Users/demo/Desktop" }),
@@ -200,12 +312,17 @@ export const handlers: Record<string, Handler> = {
     return null;
   },
   open_trash: () => null,
-  cancel_operation: () => null,
+  cancel_operation: () => {
+    operation++;
+    return null;
+  },
   current_scan: () => (scanned ? summary() : null),
   start_scan: async (args) => {
     const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    const work = beginOperation();
+    if (scenario.has("refuse")) throw "Spacerise is cleaning or putting items back. Wait until it is done, then try again.";
     for (let step = 1; step <= 8; step++) {
-      await sleep(400);
+      await work(scenario.has("slow") ? 2500 : 400);
       const current = ["/Users/demo/Projects/web/node_modules/react", "/Users/demo/Movies/Holiday 2024", "/Users/demo/Library/Caches/com.spotify.client/Data"][step % 3];
       channel?.onmessage?.({ files: step * 4_000, dirs: step * 300, bytes: step * 2.4e9, errors: 0, elapsedMs: step * 150, current });
     }
@@ -272,24 +389,90 @@ export const handlers: Record<string, Handler> = {
   execute_clean: async (args) => {
     const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
     const plan = lastPlan;
+    beginOperation();
     for (let i = 0; i <= plan.entries.length; i++) {
       await sleep(150);
       channel?.onmessage?.({ done: i, total: plan.entries.length, current: plan.entries[i]?.label ?? "" });
     }
     const mode = args.mode as string;
     const results = plan.entries.map((e) => ({
-      label: e.label, path: e.label, size: e.size, ruleId: e.ruleId, partlyFreed: 0,
+      label: e.label, path: e.label, size: e.size, ruleId: e.ruleId, partlyFreed: 0, restored: false,
       outcome: mode === "dryRun" ? { status: "skipped", reason: "dry run" } : e.permanent && !args.confirmPermanent ? { status: "skipped", reason: "permanent action not confirmed" } : { status: mode === "permanent" || e.permanent ? "deleted" : "trashed" },
     }));
     const cleaned = results.filter((r) => r.outcome.status === "trashed" || r.outcome.status === "deleted");
-    const report = { mode, startedAt: Math.floor(Date.now() / 1000), durationMs: 900, freedBytes: cleaned.reduce((s, r) => s + r.size, 0), cleaned: cleaned.length, skipped: results.length - cleaned.length, failed: 0, results };
+    const restorable = cleaned.filter((r) => r.outcome.status === "trashed").length;
+    const id = mode === "dryRun" ? null : `mock-${++cleanCount}`;
+    const report = { id, mode, startedAt: Math.floor(Date.now() / 1000), durationMs: 900, freedBytes: cleaned.reduce((s, r) => s + r.size, 0), cleaned: cleaned.length, skipped: results.length - cleaned.length, failed: 0, results };
     if (mode !== "dryRun") {
-      history.unshift({ ...report, version: 1, source: "app" });
+      history.unshift({ ...report, restorable, version: 1, source: "app" });
+      cleaned.forEach((r) => cleanedPaths.add(r.path));
+      apps = apps.filter((a) => !cleaned.some((r) => r.path === a.path));
       cleaned.forEach((r) => removeByPath(r.path));
     }
     return report;
   },
-  clean_history: () => history,
+  clean_history: () => history.map((r) => ({ ...r })),
+  restore_clean: async (args) => {
+    await sleep(scenario.has("slow") ? 6000 : 500);
+    if (is("undo", "error")) throw "invalid input: everything in this clean was already put back";
+    const record = history.find((r) => r.id === args.id);
+    const trashed: { path: string; size: number }[] = record.results.filter((r: { outcome: { status: string } }) => r.outcome.status === "trashed");
+    // Of several items, one is gone from the trash and one has its place taken.
+    const results = trashed.map((r, i) => {
+      const status: RestoreStatus = is("undo", "ok") || i === 0 ? "restored" : (["missing", "occupied", "failed", "restored"] as const)[(i - 1) % 4];
+      return { path: r.path, status, message: status === "failed" ? "the clean log does not match the trash" : null, size: r.size };
+    });
+    const restored = results.filter((r) => r.status === "restored");
+    restored.forEach((r) => cleanedPaths.delete(r.path));
+    apps = [...apps, ...mockApps().filter((a) => restored.some((r) => r.path === a.path))];
+    for (const r of record.results) r.restored = restored.some((x) => x.path === r.path);
+    record.restorable = 0;
+    return { restored: restored.length, failed: results.length - restored.length, bytes: restored.reduce((s, r) => s + r.size, 0), scanOutdated: scanned, results };
+  },
+  disk_history: () => mockDiskHistory(),
+  export_scan: async () => {
+    await sleep(500);
+    if (is("export", "error")) throw "I/O error at /Users/demo/Desktop: No space left on device";
+    return 1284;
+  },
+  "plugin:dialog|save": () => (is("export", "cancel") ? null : "/Users/demo/Desktop/Spacerise demo.csv"),
+  "plugin:dialog|open": (args) => ((args.options as { directory?: boolean })?.directory ? "/Users/demo/Projects" : "/Users/demo/OldGame/bin/codec.dll"),
+  list_apps: async () => {
+    await beginOperation()(scenario.has("slow") ? 6000 : 500);
+    if (++appLists === 3) {
+      slackOpen = false;
+      const quit = mockApps().find((a) => a.name === "Slack");
+      apps = apps.map((a) => (quit && a.id === quit.id ? quit : a));
+    }
+    if (is("apps", "error") && !appsFailed) {
+      appsFailed = true;
+      throw "I/O error at /Applications: permission denied";
+    }
+    return apps;
+  },
+  preview_uninstall: async (args) => {
+    await sleep(200);
+    if (is("preview", "error")) throw "I/O error at /Applications/Xcode.app: Permission denied (os error 13)";
+    const app = apps.find((a) => a.id === args.id);
+    if (!app?.path) throw "no longer exists";
+    const paths = [{ path: app.path, size: app.size }, ...(args.includeData ? app.data : [])];
+    return mockPlan(paths.map((p) => item(p.path, p.size, "review", "uninstall", "leftovers")), [], true);
+  },
+  open_uninstaller: async (args) => {
+    await sleep(400);
+    if (String(args.id).includes("Broken")) throw "no longer exists";
+    return null;
+  },
+  inspect_library: async (args) => {
+    await sleep(scenario.has("slow") ? 3000 : 250);
+    if (is("dll", "error")) throw "no longer exists";
+    return mockLibrary(String(args.path));
+  },
+  empty_folders: async (args) => {
+    await beginOperation()(scenario.has("slow") ? 4000 : 300);
+    if (is("folders", "error")) throw "I/O error at /Users/demo: permission denied";
+    return { root: args.path ?? "/Users/demo", folders: mockEmptyFolders(), truncated: is("folders", "many") };
+  },
   memory_status: () => ({
     status: { total: 16e9, used: 12.9e9, available: 3.1e9, swapTotal: 4e9, swapUsed: 1.2e9 },
     apps: [
@@ -325,7 +508,7 @@ export const handlers: Record<string, Handler> = {
     lastPlan = { entries };
     const total = entries.reduce((s, e) => s + e.size, 0);
     const permanent = entries.filter((e) => e.permanent).reduce((s, e) => s + e.size, 0);
-    return { planId: Date.now(), entries, refused: [{ label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false, verify: null }], totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
+    return { planId: Date.now(), entries, refused: [{ label: "/Users/demo/.ssh", path: "/Users/demo/.ssh", message: "protected: credentials or personal data (/Users/demo/.ssh)", overridable: false, verify: null }], totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent, trashOnly: false };
   },
   protect_folder: (args) => {
     protectedFolders.push(args.path as string);
@@ -364,6 +547,7 @@ export const handlers: Record<string, Handler> = {
   },
   quit_application: async () => {
     await sleep(400);
+    if (is("quit", "error")) throw "Permission denied (os error 13)";
     return null;
   },
   file_types: () => [
@@ -375,7 +559,7 @@ export const handlers: Record<string, Handler> = {
     { fileType: "audio", size: 2.7e9, files: 2 },
   ].sort((a, b) => b.size - a.size),
   large_files: async (args) => {
-    await sleep(300);
+    await beginOperation()(300);
     const typeOf = (name: string) => (/\.(mp4|mov)$/.test(name) ? "video" : /\.(zip)$/.test(name) ? "archive" : /\.dmg$/.test(name) ? "disk-image" : "other");
     const files = nodes
       .filter((n) => n.kind === "file" && n.size > 400e6)
@@ -385,7 +569,7 @@ export const handlers: Record<string, Handler> = {
     return { roots: ["/Users/demo"], files };
   },
   old_files: async () => {
-    await sleep(300);
+    await beginOperation()(300);
     return { roots: ["/Users/demo/Downloads", "/Users/demo/Desktop"], files: [
       { path: "/Users/demo/Downloads/Xcode_15.xip", size: 7.1e9, mtime: 1_690_000_000, lastUsed: 1_690_000_000, fileType: "installer" },
       { path: "/Users/demo/Downloads/old-installer.dmg", size: 320e6, mtime: 1_700_000_000, lastUsed: 1_700_100_000, fileType: "disk-image" },
@@ -394,8 +578,9 @@ export const handlers: Record<string, Handler> = {
   },
   duplicates: async (args) => {
     const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    const work = beginOperation();
     for (const phase of ["scan", "partial", "full"]) {
-      await sleep(250);
+      await work(250);
       channel?.onmessage?.({ phase, done: 50, total: 100 });
     }
     const group = (size: number, hash: string, paths: string[]) => ({ size, hash, wasted: size * (paths.length - 1), files: paths.map((p, i) => ({ path: p, mtime: 1_700_000_000 + i * 86_400 })) });
@@ -409,8 +594,9 @@ export const handlers: Record<string, Handler> = {
   },
   analyze_clean: async (args) => {
     const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    const work = beginOperation();
     for (let step = 0; step < 5; step++) {
-      await sleep(120);
+      await work(120);
       channel?.onmessage?.({ step: step === 0 ? "Searching your projects" : "App caches", done: step, total: 5, folders: step === 0 ? 12_345 : 0 });
     }
     return mockAnalysis();
@@ -418,14 +604,23 @@ export const handlers: Record<string, Handler> = {
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const history: any[] = [];
+const history: any[] = [
+  { id: "mock-cut", restorable: 1, unfinished: true, version: 1, source: "app", mode: "trash", startedAt: nowSecs() - 3 * DAY, durationMs: 0, freedBytes: 640e6, cleaned: 1, skipped: 0, failed: 1,
+    results: [
+      { label: "/Users/demo/Projects/shop/node_modules", path: "/Users/demo/Projects/shop/node_modules", size: 640e6, ruleId: "common.node-modules", partlyFreed: 0, restored: false, outcome: { status: "trashed" } },
+      { label: "/Users/demo/Projects/blog/node_modules", path: "/Users/demo/Projects/blog/node_modules", size: 310e6, ruleId: "common.node-modules", partlyFreed: 0, restored: false, outcome: { status: "failed", error: "the clean was interrupted during this item" } },
+    ] },
+  { id: "mock-old", restorable: 0, version: 1, source: "cli", mode: "permanent", startedAt: nowSecs() - 40 * DAY, durationMs: 700, freedBytes: 2.4e9, cleaned: 1, skipped: 0, failed: 0,
+    results: [{ label: "/Users/demo/Projects/old/target", path: "/Users/demo/Projects/old/target", size: 2.4e9, ruleId: "common.rust-target", partlyFreed: 0, restored: false, outcome: { status: "deleted" } }] },
+];
+let cleanCount = 0;
 let lastPlan = { entries: [] as Array<ReturnType<typeof item> & { index: number; forced: boolean }> };
-function mockPlan(items: ReturnType<typeof item>[], refused: unknown[]) {
+function mockPlan(items: ReturnType<typeof item>[], refused: unknown[], trashOnly = false) {
   const entries = items.map((it, index) => ({ ...it, index, forced: false }));
   lastPlan = { entries };
   const total = items.reduce((s, i) => s + i.size, 0);
   const permanent = items.filter((i) => i.permanent).reduce((s, i) => s + i.size, 0);
-  return { planId: Date.now(), entries, refused, totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent };
+  return { planId: Date.now(), entries, refused, totalBytes: total, trashBytes: total - permanent, permanentBytes: permanent, trashOnly };
 }
 
 let nextItem = 0;

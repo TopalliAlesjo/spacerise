@@ -82,7 +82,7 @@ pub async fn analyze_clean(
     categories: Vec<String>,
     on_progress: Channel<AnalyzeProgress>,
 ) -> CmdResult<AnalysisView> {
-    let cancel = state.begin_operation();
+    let cancel = state.begin_operation()?;
     let worker_cancel = cancel.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let set = RuleSet::load_default();
@@ -112,7 +112,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use spacerise_core::clean::journal::{Journal, Record};
 use spacerise_core::clean::{
-    CleanOptions, CleanPlan, CleanProgress, CleanReport, Mode, PlanSummary, execute,
+    CleanOptions, CleanPlan, CleanProgress, CleanReport, Mode, PlanSummary, execute_logged,
     items_for_paths,
 };
 use spacerise_core::safety::{Origin, SafetyGuard};
@@ -135,7 +135,7 @@ pub struct PlanView {
     summary: PlanSummary,
 }
 
-fn store_plan(state: &AppState, plan: CleanPlan) -> PlanView {
+pub(super) fn store_plan(state: &AppState, plan: CleanPlan) -> PlanView {
     let id = NEXT_PLAN.fetch_add(1, Ordering::Relaxed);
     let summary = plan.summary();
     *lock(&state.plan) = Some(StoredPlan { id, plan });
@@ -249,6 +249,8 @@ pub async fn execute_clean(
     confirm_permanent: bool,
     on_progress: Channel<CleanProgress>,
 ) -> CmdResult<CleanReport> {
+    // First, so that a refused clean keeps its preview.
+    let changing = state.begin_changes()?;
     let plan = {
         let mut stored = lock(&state.plan);
         let current = stored.as_ref().is_some_and(|s| s.id == plan_id);
@@ -263,21 +265,22 @@ pub async fn execute_clean(
         }
         .ok_or("This preview is out of date. Review again.")?
     };
-    let cancel = state.begin_operation();
     let report = tauri::async_runtime::spawn_blocking(move || {
+        // Held until the clean has ended, even if the window goes away.
+        let cancel = &changing.cancel;
         let guard = SafetyGuard::for_current_user()?;
         let options = CleanOptions {
             mode,
             confirm_permanent,
         };
-        let report = execute(&plan, options, &guard, &cancel, |p| {
-            let _ = on_progress.send(p.clone());
-        });
-        if mode != Mode::DryRun {
-            // The clean already happened: a log failure must not hide the report.
-            if let Err(e) = Journal::default_location().and_then(|j| j.append("app", &report)) {
-                eprintln!("could not write the clean log: {e}");
-            }
+        let journal = Journal::default_location();
+        let (report, logged) =
+            execute_logged(&plan, options, &guard, cancel, journal, "app", |p| {
+                let _ = on_progress.send(p.clone());
+            });
+        // The clean already happened: a log failure must not hide the report.
+        if let Err(e) = logged {
+            eprintln!("could not write the clean log: {e}");
         }
         Ok::<_, Error>(report)
     })

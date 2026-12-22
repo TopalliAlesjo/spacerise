@@ -51,7 +51,7 @@ pub async fn start_scan(
     cross_filesystems: bool,
     on_progress: Channel<ScanProgress>,
 ) -> CmdResult<ScanSummary> {
-    let cancel = state.begin_operation();
+    let cancel = state.begin_operation()?;
     let mut options = ScanOptions::new(path);
     options.cross_filesystems = cross_filesystems;
     let worker_cancel = cancel.clone();
@@ -153,6 +153,19 @@ pub async fn search_scan(
 pub fn find_node(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Option<NodeId>> {
     let tree = state.tree()?;
     Ok(tree.find(&path).filter(|id| !tree.is_removed(*id)))
+}
+
+/// Writes what is inside a node, three levels deep, to a CSV file chosen in the save dialog.
+/// Returns the number of rows.
+#[tauri::command]
+pub async fn export_scan(state: State<'_, AppState>, id: NodeId, path: PathBuf) -> CmdResult<u64> {
+    let tree = state.tree()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        spacerise_core::export::export_scan(&tree, id, &path)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 /// A node with its full path.

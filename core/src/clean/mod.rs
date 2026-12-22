@@ -5,24 +5,33 @@
 //! 2. The plan is shown to the user: exact paths, sizes, and (on request) every file.
 //! 3. [`execute`] re-checks each item and then, depending on [`Mode`], does nothing (dry
 //!    run), moves it to the system trash (default) or deletes it permanently.
-//! 4. Every real clean is appended to the clean log ([`journal`]).
+//! 4. Every real clean is appended to the clean log ([`journal`]), and noted item by item while it
+//!    goes on ([`running`]).
+//! 5. What went to the trash can be put back ([`restore`]).
 
 pub mod journal;
+pub mod restore;
+pub mod running;
+pub mod trashed;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
 use crate::analyze::{Action, Item, now_secs};
+use crate::apps::{Scope, reasons, refusal};
 use crate::delete::{self, Cause, Failure, StopAt};
 use crate::inspect::Verify;
 use crate::providers::ProviderOp;
 use crate::rules::Risk;
 use crate::safety::{Approved, Origin, Refusal, SafetyGuard, normalise};
-use crate::scan::{CancelToken, fingerprint};
+use crate::scan::{CancelToken, Fingerprint, NodeKind, fingerprint};
 use crate::{Error, Result};
+use running::Running;
+use trashed::{Moved, Trashed, locate, move_to_trash};
 
 /// How to clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,8 +78,19 @@ impl PlanEntry {
     /// Whether the contents must be exactly the ones previewed. Caches marked Safe are
     /// exempt: apps rewrite them all the time.
     fn compares_contents(&self) -> bool {
-        matches!(&self.target, Target::Path(approved) if approved.origin() == Origin::User)
+        matches!(&self.target, Target::Path(approved) if approved.origin() != Origin::Rule)
             || self.item.risk != Risk::Safe
+    }
+    /// The app being uninstalled, when this entry is part of one.
+    fn scope(&self) -> Option<&Arc<Scope>> {
+        match &self.target {
+            Target::Path(approved) => approved.scope(),
+            Target::Provider(_) => None,
+        }
+    }
+    /// Whether this is the bundle of an app being uninstalled (not its data).
+    fn is_app(&self) -> bool {
+        self.scope().is_some_and(|s| self.path() == Some(s.app()))
     }
     /// Whether this entry bypasses the trash whatever the mode.
     pub fn is_permanent(&self) -> bool {
@@ -153,6 +173,8 @@ pub struct PlanSummary {
     pub trash_bytes: u64,
     /// Bytes removed permanently whatever the mode (Docker, emptying the trash, ...).
     pub permanent_bytes: u64,
+    /// Whether the entries can only go to the trash (uninstalling an app), whatever the mode.
+    pub trash_only: bool,
 }
 
 /// One entry in a [`PlanSummary`].
@@ -232,6 +254,79 @@ impl CleanPlan {
         plan
     }
 
+    /// The plan that uninstalls an app: its bundle and the data in its scope. When the app
+    /// cannot go, nothing does. `scope` is the reason instead when that is already known.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn uninstall(
+        app: &Path,
+        scope: std::result::Result<Scope, Refusal>,
+        guard: &SafetyGuard,
+    ) -> CleanPlan {
+        let mut plan = CleanPlan {
+            entries: Vec::new(),
+            refused: Vec::new(),
+            origin: Origin::Uninstall,
+        };
+        // Replaced by what the guard sees when it approves a path.
+        let unknown = Fingerprint {
+            kind: NodeKind::Other,
+            mtime: None,
+            len: None,
+        };
+        let item = |path: &Path| Item {
+            rule_id: "uninstall".into(),
+            category: crate::rules::Category::Leftovers,
+            ..item_for_path(path, unknown)
+        };
+        let mut refuse = |path: &Path, reason: Refusal| {
+            // Nothing here can be forced, so no item is kept for it.
+            plan.refused.push(Refused {
+                overridable: false,
+                item: None,
+                ..Refused::new(item(path), reason)
+            });
+        };
+        let approve = |path: &Path, scope: &Arc<Scope>| {
+            let approved = guard.approve_app(path, None, scope)?;
+            let item = Item {
+                action: Action::Delete {
+                    path: path.to_path_buf(),
+                    fingerprint: approved.fingerprint(),
+                },
+                ..item(path)
+            };
+            Ok::<_, Refusal>(path_entry(item, approved))
+        };
+        let scope = match scope {
+            Ok(scope) => Arc::new(scope),
+            Err(reason) => {
+                refuse(app, reason);
+                return plan;
+            }
+        };
+        match approve(scope.app(), &scope) {
+            Ok(entry) => plan.entries.push(entry),
+            Err(reason) => {
+                refuse(app, reason);
+                for path in scope.data() {
+                    refuse(path, refusal(reasons::DATA_KEPT));
+                }
+                return plan;
+            }
+        }
+        for path in scope.data() {
+            match approve(path, &scope) {
+                Ok(entry) => plan.entries.push(entry),
+                Err(reason) => refuse(path, reason),
+            }
+        }
+        for path in scope.unsure() {
+            refuse(path, refusal(reasons::DATA_UNSURE));
+        }
+        plan.sort();
+        plan
+    }
+
     fn sort(&mut self) {
         self.entries.sort_by_key(|e| std::cmp::Reverse(e.item.size));
     }
@@ -240,6 +335,9 @@ impl CleanPlan {
     /// protections still apply, and each forced item is checked again right before it is
     /// cleaned. Returns how many items were added.
     pub fn force(&mut self, guard: &SafetyGuard) -> usize {
+        if self.origin == Origin::Uninstall {
+            return 0;
+        }
         let forced = |plan: &CleanPlan| plan.entries.iter().filter(|e| e.is_forced()).count();
         let before = forced(self);
         let mut still_refused = Vec::new();
@@ -315,6 +413,7 @@ impl CleanPlan {
             total_bytes,
             trash_bytes: total_bytes - permanent_bytes,
             permanent_bytes,
+            trash_only: self.origin == Origin::Uninstall,
         }
     }
 
@@ -403,12 +502,22 @@ pub struct EntryResult {
     /// Bytes removed permanently before a deletion that ended early (0 otherwise).
     #[serde(default)]
     pub partly_freed: u64,
+    /// Where the item is in the trash, when known: what an undo needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed: Option<Trashed>,
+    /// Whether it was put back since. Only set in records read from the clean log.
+    #[serde(default)]
+    pub restored: bool,
 }
 
 /// Result of [`execute`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanReport {
+    /// Name of this clean in the log, for an undo. `None` until it is logged, and when
+    /// nothing in it can be put back.
+    #[serde(default)]
+    pub id: Option<String>,
     /// Mode used.
     pub mode: Mode,
     /// Unix seconds when cleaning started.
@@ -427,6 +536,36 @@ pub struct CleanReport {
     pub results: Vec<EntryResult>,
 }
 
+impl CleanReport {
+    /// Counts what happened to each entry.
+    fn new(mode: Mode, started_at: i64, duration_ms: u64, results: Vec<EntryResult>) -> Self {
+        let freed = |r: &EntryResult| {
+            if r.outcome.freed() {
+                r.size
+            } else {
+                r.partly_freed
+            }
+        };
+        let count = |f: fn(&Outcome) -> bool| results.iter().filter(|r| f(&r.outcome)).count();
+        CleanReport {
+            id: None,
+            mode,
+            started_at,
+            duration_ms,
+            freed_bytes: results.iter().map(freed).fold(0, u64::saturating_add),
+            cleaned: count(Outcome::freed),
+            skipped: count(|o| matches!(o, Outcome::Skipped { .. })),
+            failed: count(|o| matches!(o, Outcome::Failed { .. })),
+            results,
+        }
+    }
+
+    /// Whether anything in it can be put back.
+    pub fn can_undo(&self) -> bool {
+        self.results.iter().any(|r| r.trashed.is_some())
+    }
+}
+
 /// Progress of [`execute`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -437,19 +576,6 @@ pub struct CleanProgress {
     pub total: usize,
     /// Label of the entry being cleaned.
     pub current: String,
-}
-
-/// Moves a path to the system trash.
-fn move_to_trash(path: &Path) -> std::result::Result<(), String> {
-    #[allow(unused_mut)]
-    let mut context = trash::TrashContext::default();
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        // NSFileManager does not need Finder automation permission (see DECISIONS.md).
-        context.set_delete_method(DeleteMethod::NsFileManager);
-    }
-    context.delete(path).map_err(|e| e.to_string())
 }
 
 /// Tells how a permanent deletion went, and how many bytes went with it when it ended early.
@@ -479,7 +605,8 @@ fn deletion_outcome(
     (Outcome::Failed { error }, freed)
 }
 
-/// Cleans the plan. Each path is checked by the guard again right before it is touched.
+/// Cleans the plan without logging it. Each path is checked by the guard again right before it
+/// is touched.
 pub fn execute<F>(
     plan: &CleanPlan,
     options: CleanOptions,
@@ -490,65 +617,143 @@ pub fn execute<F>(
 where
     F: Fn(&CleanProgress),
 {
-    let started = Instant::now();
+    run(plan, options, guard, cancel, now_secs(), None, on_progress)
+}
+
+/// Like [`execute`], and logs the clean, unless it is a dry run. What was done is noted while it
+/// goes on, so that even a clean that is cut short can be undone. A log that cannot be written
+/// does not stop the clean: that error comes with the report.
+pub fn execute_logged<F>(
+    plan: &CleanPlan,
+    options: CleanOptions,
+    guard: &SafetyGuard,
+    cancel: &CancelToken,
+    journal: Result<journal::Journal>,
+    source: &str,
+    on_progress: F,
+) -> (CleanReport, Result<()>)
+where
+    F: Fn(&CleanProgress),
+{
     let started_at = now_secs();
+    let clean = |running: Option<&mut Running>| {
+        run(
+            plan,
+            options,
+            guard,
+            cancel,
+            started_at,
+            running,
+            on_progress,
+        )
+    };
+    if options.mode == Mode::DryRun {
+        return (clean(None), Ok(()));
+    }
+    let journal = match journal {
+        Ok(journal) => journal,
+        Err(e) => return (clean(None), Err(e)),
+    };
+    match journal.start(source, options.mode, started_at) {
+        Ok(mut running) => {
+            let mut report = clean(Some(&mut running));
+            let logged = journal.finish(running, source, &mut report);
+            (report, logged)
+        }
+        Err(_) => {
+            let mut report = clean(None);
+            let logged = journal.log(source, &mut report);
+            (report, logged)
+        }
+    }
+}
+
+fn run<F>(
+    plan: &CleanPlan,
+    options: CleanOptions,
+    guard: &SafetyGuard,
+    cancel: &CancelToken,
+    started_at: i64,
+    mut running: Option<&mut Running>,
+    on_progress: F,
+) -> CleanReport
+where
+    F: Fn(&CleanProgress),
+{
+    let started = Instant::now();
     let total = plan.entries.len();
     let mut results = Vec::with_capacity(total);
+    let mut moved = Vec::with_capacity(total);
     // The trash is emptied first: what this clean moves there must stay recoverable.
-    let empties_trash =
-        |e: &&PlanEntry| matches!(e.target, Target::Provider(ProviderOp::EmptyTrash));
-    let (first, rest): (Vec<_>, Vec<_>) = plan.entries.iter().partition(empties_trash);
+    // An app goes before its data, which only follows if the app really went.
+    let goes_first =
+        |e: &&PlanEntry| matches!(e.target, Target::Provider(ProviderOp::EmptyTrash)) || e.is_app();
+    let (first, rest): (Vec<_>, Vec<_>) = plan.entries.iter().partition(goes_first);
+    let mut app_gone = false;
     for (done, entry) in first.into_iter().chain(rest).enumerate() {
         on_progress(&CleanProgress {
             done,
             total,
             current: entry.item.label.clone(),
         });
-        let (outcome, partly_freed) = if cancel.is_cancelled() {
-            let reason = "cancelled".into();
-            (Outcome::Skipped { reason }, 0)
-        } else {
-            clean_entry(entry, options, guard)
-        };
-        results.push(EntryResult {
+        let mut result = EntryResult {
             label: entry.item.label.clone(),
             path: entry.path().map(Path::to_path_buf),
             size: entry.item.size,
             rule_id: entry.item.rule_id.clone(),
-            outcome,
-            partly_freed,
-        });
+            outcome: Outcome::Failed {
+                error: running::INTERRUPTED.into(),
+            },
+            partly_freed: 0,
+            trashed: None,
+            restored: false,
+        };
+        let mut landed = None;
+        (result.outcome, result.partly_freed) = if cancel.is_cancelled() {
+            let reason = "cancelled".into();
+            (Outcome::Skipped { reason }, 0)
+        } else if options.mode == Mode::Trash
+            && entry.scope().is_some()
+            && !entry.is_app()
+            && !app_gone
+        {
+            let reason = reasons::DATA_KEPT.into();
+            (Outcome::Skipped { reason }, 0)
+        } else {
+            if let Some(running) = &mut running {
+                running.about_to(done, &result);
+            }
+            clean_entry(entry, options, guard, &mut landed)
+        };
+        app_gone |= entry.is_app() && result.outcome == Outcome::Trashed;
+        result.trashed = landed.as_ref().and_then(Moved::settled);
+        if let Some(running) = &mut running {
+            running.done(done, &result, landed.as_ref());
+        }
+        // One for each result, whatever happened to it.
+        moved.push(landed.filter(|_| result.trashed.is_none()));
+        results.push(result);
+    }
+    for (result, trashed) in results.iter_mut().zip(locate(moved, started_at)) {
+        result.trashed = result.trashed.take().or(trashed);
     }
     on_progress(&CleanProgress {
         done: total,
         total,
         current: String::new(),
     });
-    let freed_bytes = results
-        .iter()
-        .map(|r| {
-            if r.outcome.freed() {
-                r.size
-            } else {
-                r.partly_freed
-            }
-        })
-        .sum();
-    let count = |f: fn(&Outcome) -> bool| results.iter().filter(|r| f(&r.outcome)).count();
-    CleanReport {
-        mode: options.mode,
-        started_at,
-        duration_ms: started.elapsed().as_millis() as u64,
-        freed_bytes,
-        cleaned: count(Outcome::freed),
-        skipped: count(|o| matches!(o, Outcome::Skipped { .. })),
-        failed: count(|o| matches!(o, Outcome::Failed { .. })),
-        results,
-    }
+    let duration_ms = started.elapsed().as_millis() as u64;
+    CleanReport::new(options.mode, started_at, duration_ms, results)
 }
 
 /// Cleans one entry. The number is what a deletion that ended early removed, in bytes.
-fn clean_entry(entry: &PlanEntry, options: CleanOptions, guard: &SafetyGuard) -> (Outcome, u64) {
+/// `moved` is set when the item went to the trash.
+fn clean_entry(
+    entry: &PlanEntry,
+    options: CleanOptions,
+    guard: &SafetyGuard,
+    moved: &mut Option<Moved>,
+) -> (Outcome, u64) {
     let skipped = |reason: String| (Outcome::Skipped { reason }, 0);
     if options.mode == Mode::DryRun {
         return skipped("dry run".into());
@@ -566,8 +771,16 @@ fn clean_entry(entry: &PlanEntry, options: CleanOptions, guard: &SafetyGuard) ->
             deletion_outcome(op.execute(guard), before, || op.size(guard))
         }
         Target::Path(approved) => {
+            if options.mode == Mode::Permanent && approved.origin() == Origin::Uninstall {
+                return skipped(reasons::TRASH_ONLY.into());
+            }
             if options.mode == Mode::Permanent && !options.confirm_permanent {
                 return skipped("permanent deletion not confirmed".into());
+            }
+            if entry.is_app()
+                && let Some(Err(reason)) = approved.scope().map(|s| s.recheck(guard))
+            {
+                return skipped(reason.to_string());
             }
             // Second check, immediately before touching the file system.
             let fresh = match guard.recheck_with(approved, entry.compares_contents()) {
@@ -577,7 +790,10 @@ fn clean_entry(entry: &PlanEntry, options: CleanOptions, guard: &SafetyGuard) ->
             let path = fresh.path();
             match options.mode {
                 Mode::Trash => match move_to_trash(path) {
-                    Ok(()) => (Outcome::Trashed, 0),
+                    Ok(landed) => {
+                        *moved = Some(landed);
+                        (Outcome::Trashed, 0)
+                    }
                     Err(error) => (Outcome::Failed { error }, 0),
                 },
                 Mode::Permanent => deletion_outcome(
@@ -604,19 +820,26 @@ pub fn items_for_paths(paths: &[PathBuf], cancel: &CancelToken) -> Vec<Item> {
         .filter_map(|path| {
             let path = normalise(path);
             let fingerprint = fingerprint(&path).ok()?;
-            Some(Item {
-                label: path.display().to_string(),
-                action: Action::Delete { path, fingerprint },
-                size: 0,
-                files: 0,
-                newest_mtime: None,
-                risk: Risk::Review,
-                permanent: false,
-                rule_id: "user".into(),
-                category: crate::rules::Category::SystemCache,
-            })
+            Some(item_for_path(&path, fingerprint))
         })
         .collect()
+}
+
+fn item_for_path(path: &Path, fingerprint: Fingerprint) -> Item {
+    Item {
+        label: path.display().to_string(),
+        action: Action::Delete {
+            path: path.to_path_buf(),
+            fingerprint,
+        },
+        size: 0,
+        files: 0,
+        newest_mtime: None,
+        risk: Risk::Review,
+        permanent: false,
+        rule_id: "user".into(),
+        category: crate::rules::Category::SystemCache,
+    }
 }
 
 #[cfg(test)]

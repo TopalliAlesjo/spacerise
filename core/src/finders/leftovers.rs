@@ -207,7 +207,7 @@ fn recently_touched(path: &Path, now: i64, days: u32) -> bool {
 
 /// Names and executable paths of running processes.
 #[cfg(any(target_os = "macos", windows))]
-fn running_programs() -> Vec<(String, Option<PathBuf>)> {
+pub(crate) fn running_programs() -> Vec<(String, Option<PathBuf>)> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
     let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     let Ok(mut sys) = System::new_with_specifics(RefreshKind::nothing().with_processes(kind))
@@ -257,7 +257,9 @@ const MACOS_SYSTEM_NAMES: &[&str] = &[
     "DiskImages",
     "FaceTime",
     "FileProvider",
+    "Google",
     "iCloud",
+    "JetBrains",
     "Knowledge",
     "MobileSync",
     "Quick Look",
@@ -331,15 +333,14 @@ mod macos {
     use std::time::Duration;
 
     use super::{Installed, Leftover, macos_leftovers};
+    use crate::property_list::read_dictionary;
 
     /// Reads an app bundle's ids and names into `installed`.
     fn add_bundle(installed: &mut Installed, app: &Path) {
         if let Some(stem) = app.file_stem().and_then(|s| s.to_str()) {
             installed.add_name(stem);
         }
-        let Ok(plist::Value::Dictionary(info)) =
-            plist::Value::from_file(app.join("Contents/Info.plist"))
-        else {
+        let Some(info) = read_dictionary(&app.join("Contents/Info.plist")) else {
             return;
         };
         if let Some(id) = info.get("CFBundleIdentifier").and_then(|v| v.as_string()) {
@@ -442,6 +443,20 @@ mod macos {
             }
         }
     }
+
+    #[cfg(test)]
+    #[test]
+    fn a_damaged_app_still_counts_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Photo Editor.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        let (open, close) = ("<array>".repeat(300_000), "</array>".repeat(300_000));
+        let text = format!("<plist version=\"1.0\"><dict><key>x</key>{open}{close}</dict></plist>");
+        std::fs::write(app.join("Contents/Info.plist"), text).unwrap();
+        let mut installed = Installed::default();
+        add_bundle(&mut installed, &app);
+        assert!(installed.has_name("Photo Editor"));
+    }
 }
 
 // ── Windows ───────────────────────────────────────────────────────────────────
@@ -460,6 +475,7 @@ const WINDOWS_SYSTEM_NAMES: &[&str] = &[
     "D3DSCache",
     "Diagnostics",
     "go-build",
+    "Google",
     "JetBrains",
     "IconCache",
     "Intel",

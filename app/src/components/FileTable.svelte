@@ -1,13 +1,23 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
   // Selectable list of files with size, date and "show in file manager".
-  import type { SvelteSet } from "svelte/reactivity";
+  import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
   import type * as api from "../lib/api";
   import { formatBytes, formatDate, shortPath } from "../lib/format";
   import { revealLabel, showInFileManager, ui } from "../lib/app.svelte";
   import { needsVerify } from "../lib/verify";
   import VerifyBadge from "./VerifyBadge.svelte";
+  import LibraryDetails from "./LibraryDetails.svelte";
+  import WhoUsesButton from "./WhoUsesButton.svelte";
+
+  const uid = $props.id();
+  const detailed = new SvelteSet<string>();
+
+  function toggleDetails(path: string) {
+    if (detailed.has(path)) detailed.delete(path);
+    else detailed.add(path);
+  }
 
   let {
     files,
@@ -45,13 +55,14 @@
     <span></span>
   </div>
   <ul>
-    {#each files as file (file.path)}
+    {#each files as file, i (file.path)}
       <li>
         {#if needsVerify(file.path)}
           <span></span>
           <span class="verify">
             <span class="mono path" title={file.path}>{shortPath(file.path, ui.home)}</span>
             <VerifyBadge />
+            <WhoUsesButton path={file.path} open={detailed.has(file.path)} controls="{uid}-{i}" onToggle={() => toggleDetails(file.path)} />
           </span>
         {:else}
           <input type="checkbox" checked={selected.has(file.path)} onchange={() => toggle(file.path)} aria-label={t("Select {path}", { path: file.path })} />
@@ -62,6 +73,9 @@
         <button class="btn small ghost" title={revealLabel()} aria-label="{revealLabel()}: {file.path}" onclick={() => showInFileManager(file.path)}>
           <Icon name="reveal" size={14} />
         </button>
+        {#if detailed.has(file.path)}
+          <div class="wide"><LibraryDetails paths={[file.path]} id="{uid}-{i}" /></div>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -97,6 +111,11 @@
 
   li:hover {
     background: var(--surface-2);
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+    min-width: 0;
   }
 
   .path {

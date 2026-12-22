@@ -33,6 +33,7 @@
 
   const suggested = $derived(items?.filter((i) => i.suggestion && i.enabled && i.canChange) ?? []);
   const safeSuggested = $derived(suggested.filter((i) => i.suggestion?.risk === "safe"));
+  const toReview = $derived(suggested.length - safeSuggested.length);
   const enabledCount = $derived(items?.filter((i) => i.enabled).length ?? 0);
   // Programs without a suggestion are many on some systems: show them on request.
   const shown = $derived(items ? (showAll ? items : items.filter((i) => i.suggestion || i.running || i.uncertain)) : []);
@@ -46,8 +47,10 @@
   }
 
   async function toggle(item: api.StartupItem) {
+    if (busy) return;
     busy = item.id;
     message = "";
+    error = "";
     try {
       const turningOff = item.enabled;
       await api.setStartupEnabled(item.id, !turningOff, turningOff);
@@ -63,8 +66,10 @@
   }
 
   async function stopNow(item: api.StartupItem) {
+    if (busy) return;
     busy = item.id;
     message = "";
+    error = "";
     try {
       await api.stopStartupItem(item.id);
       message = t("{name} was stopped. It may start again next time unless you turn it off.", { name: item.name });
@@ -80,6 +85,7 @@
     dialog?.close();
     confirmBulk = false;
     message = "";
+    error = "";
     let done = 0;
     let uncertain = 0;
     for (const item of safeSuggested) {
@@ -101,7 +107,7 @@
   }
 </script>
 
-{#if error}<p class="error">{tb(error)}</p>{/if}
+{#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 {#if message}<p class="note" role="status"><Icon name="check" size={14} /> {message}</p>{/if}
 
 {#if items === null}
@@ -115,12 +121,13 @@
   <div class="card summary">
     <div>
       {@html th(enabledCount === 1 ? "<strong>{count} program</strong> starts by itself." : "<strong>{count} programs</strong> start by themselves.", { count: enabledCount })}
-      {#if suggested.length > 0}
-        <span class="muted">{tn(suggested.length, "{count} of them is usually not needed all the time.", "{count} of them are usually not needed all the time.", { count: suggested.length })}</span>
-      {/if}
+      <span class="muted">
+        {#if safeSuggested.length > 0}{tn(safeSuggested.length, "{count} is not needed by most people.", "{count} are not needed by most people.", { count: safeSuggested.length })}{/if}
+        {#if toReview > 0}{tn(toReview, "{count} is for you to review.", "{count} are for you to review.", { count: toReview })}{/if}
+      </span>
     </div>
     {#if safeSuggested.length > 0}
-      <button class="btn primary small" onclick={() => (confirmBulk = true)} disabled={busy !== null}>
+      <button class="btn primary small" onclick={() => (confirmBulk = busy === null)} aria-disabled={busy !== null}>
         {tn(safeSuggested.length, "Turn off {count} suggested program", "Turn off {count} suggested programs", { count: safeSuggested.length })}
       </button>
     {/if}
@@ -152,14 +159,16 @@
         </span>
         <span class="actions">
           {#if item.running && item.canChange}
-            <button class="btn small ghost" disabled={busy === item.id} onclick={() => stopNow(item)}>{t("Stop now")}</button>
+            <button class="btn small ghost" aria-disabled={busy === item.id} aria-label={t("Stop {name} now", { name: item.name })} onclick={() => stopNow(item)}>{t("Stop now")}</button>
           {/if}
           <label class="switch" title={item.canChange ? t("Starts automatically") : tb(item.note ?? "")}>
             <input
               type="checkbox"
               role="switch"
               checked={item.enabled}
-              disabled={!item.canChange || busy !== null}
+              disabled={!item.canChange}
+              aria-disabled={busy !== null}
+              onclick={(e) => busy && e.preventDefault()}
               onchange={() => toggle(item)}
               aria-label={t("{name} starts automatically", { name: item.name })}
             />

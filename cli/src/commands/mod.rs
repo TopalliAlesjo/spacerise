@@ -1,15 +1,19 @@
 //! One module per subcommand.
 
 pub mod analyze;
+pub mod apps;
 pub mod clean;
 pub mod disks;
+pub mod empty;
 pub mod finders;
 pub mod history;
+pub mod inspect;
 pub mod memory;
 pub mod protect;
 pub mod rules;
 pub mod scan;
 pub mod startup;
+pub mod undo;
 pub mod verify;
 
 use std::path::{Path, PathBuf};

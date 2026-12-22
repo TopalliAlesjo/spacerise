@@ -4,7 +4,7 @@
 mod commands;
 mod state;
 
-use commands::{clean, finders, memory, scan, settings, system};
+use commands::{apps, clean, finders, memory, restore, scan, settings, system, verify};
 
 /// Builds and runs the desktop application.
 pub fn run() {
@@ -14,6 +14,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             system::engine_info,
             system::list_disks,
+            system::disk_history,
             system::user_folders,
             system::full_disk_access,
             system::open_full_disk_access_settings,
@@ -27,6 +28,7 @@ pub fn run() {
             scan::treemap,
             scan::search_scan,
             scan::find_node,
+            scan::export_scan,
             clean::analyze_clean,
             clean::preview_clean,
             clean::preview_paths,
@@ -34,10 +36,16 @@ pub fn run() {
             clean::plan_files,
             clean::execute_clean,
             clean::clean_history,
+            restore::restore_clean,
+            apps::list_apps,
+            apps::preview_uninstall,
+            apps::open_uninstaller,
             finders::large_files,
             finders::old_files,
             finders::duplicates,
             finders::file_types,
+            verify::inspect_library,
+            verify::empty_folders,
             memory::memory_status,
             memory::quit_application,
             memory::stop_application,

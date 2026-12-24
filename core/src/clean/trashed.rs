@@ -61,6 +61,13 @@ impl Identity {
         let same_look = was.mtime.is_some() && was.mtime == is.mtime && was.len == is.len;
         same_number || (same_look && (is.kind != NodeKind::Dir || no_numbers))
     }
+
+    /// Like [`Identity::matches`], for what cannot be undone. Linux gives the number of a deleted
+    /// file to the next one, so where that happens the item must look the same too.
+    pub(crate) fn certainly_matches(&self, now: &Identity) -> bool {
+        // Disks of macOS never use a number twice.
+        self.matches(now) && (cfg!(target_os = "macos") || self.fingerprint == now.fingerprint)
+    }
 }
 
 /// An item that was just moved to the trash.

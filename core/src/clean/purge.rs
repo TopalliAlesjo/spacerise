@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::Outcome;
 use super::journal::Journal;
 use super::restore::{RestoreStatus, Trash, nothing_to_restore, verify};
+use super::trashed::{Identity, Trashed};
 use crate::providers::trash_bin;
 use crate::safety::SafetyGuard;
 use crate::{Error, Result};
@@ -44,6 +45,10 @@ pub fn purge(journal: &Journal, id: &str, guard: &SafetyGuard) -> Result<PurgeRe
     purge_from(&Trash::open(guard)?, journal, id)
 }
 
+fn is_certain(item: &Trashed) -> bool {
+    Identity::of(&item.location).is_ok_and(|now| item.identity.certainly_matches(&now))
+}
+
 fn purge_from(trash: &Trash, journal: &Journal, id: &str) -> Result<PurgeReport> {
     let record = trash.record(journal, id)?;
     if record.restorable == 0 {
@@ -63,6 +68,9 @@ fn purge_from(trash: &Trash, journal: &Journal, id: &str) -> Result<PurgeReport>
             continue;
         }
         let result = match verify(trash, path, item.trashed.as_ref()) {
+            Ok(trashed) if !is_certain(trashed) => {
+                Err("it changed in the trash, or is another item: empty the trash by hand".into())
+            }
             Ok(trashed) => {
                 trash_bin::remove_item(&trashed.location, path, trashed.identity.fingerprint)
             }
@@ -165,9 +173,26 @@ mod tests {
 
         let id = w.log(vec![forged, renamed, reused, good]);
         let report = w.purge(&id).unwrap();
-        assert_eq!((report.deleted, report.problems.len()), (1, 2));
+        assert_eq!(report.deleted, 1);
+        // The reused name counts as gone, or as doubtful where the file number was reused too.
+        assert!(matches!(report.problems.len(), 2 | 3), "{report:?}");
         assert!(precious.exists());
         assert_eq!(w.in_trash(), ["a.txt", "b.txt", "c.txt", "mine.txt"]);
+    }
+
+    #[test]
+    fn a_reused_file_number_proves_nothing() {
+        let w = World::new();
+        let id = w.log(vec![w.throw_away(&w.write("a.txt", "x"))]);
+        // Written in place: the number stays, as when the system gives it to a new file.
+        fs::write(w.root.join("bin/a.txt"), "something else").unwrap();
+        let report = w.purge(&id).unwrap();
+        let reused = usize::from(!cfg!(target_os = "macos"));
+        assert_eq!(
+            (report.deleted, report.problems.len()),
+            (1 - reused, reused)
+        );
+        assert_eq!(w.in_trash().len(), reused);
     }
 
     #[test]

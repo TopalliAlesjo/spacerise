@@ -814,6 +814,7 @@ export const IT: Record<string, string> = {
   // Undo
   "no longer in the trash": "non è più nel Cestino",
   "it is not known where it is in the trash: empty the trash by hand": "non si sa dove sia nel Cestino: svuotalo a mano",
+  "it changed in the trash, or is another item: empty the trash by hand": "è cambiato nel Cestino, o è un altro elemento: svuotalo a mano",
   "the system did not delete it": "il sistema non lo ha eliminato",
   "something else is there now": "ora lì c'è altro",
   "this clean is not in the log": "questa pulizia non è nel registro",

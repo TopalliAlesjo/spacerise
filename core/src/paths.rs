@@ -41,3 +41,8 @@ pub fn downloads_dir() -> Option<PathBuf> {
 pub fn desktop_dir() -> Option<PathBuf> {
     directories::UserDirs::new().and_then(|d| d.desktop_dir().map(PathBuf::from))
 }
+
+/// The user's Pictures folder.
+pub fn pictures_dir() -> Option<PathBuf> {
+    directories::UserDirs::new().and_then(|d| d.picture_dir().map(PathBuf::from))
+}

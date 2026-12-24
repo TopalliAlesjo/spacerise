@@ -170,7 +170,7 @@ fn hand_over(
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let result = start_uninstall(&app.id, guard)?;
+    let (result, _) = start_uninstall(&app.id, guard)?;
     if json {
         outln!("{}", serde_json::json!({ "app": app, "result": result }));
     } else {

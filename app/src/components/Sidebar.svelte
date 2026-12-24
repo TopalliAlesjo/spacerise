@@ -4,6 +4,7 @@
   import { NAV_GROUPS, PAGES, scanState, ui, setTheme, type Theme, type View } from "../lib/app.svelte";
 
   import { cleanState } from "../lib/clean.svelte";
+  import { check } from "../lib/check.svelte";
   import { appsState } from "../lib/apps.svelte";
   import { duplicateFinder, emptyFinder, fileFinders } from "../lib/finders.svelte";
 
@@ -13,10 +14,11 @@
 
   /** Pages with a search under way: it goes on while the user is on another page. */
   const working = $derived<Partial<Record<View, boolean>>>({
+    overview: check.running,
     scan: scanState.status === "scanning",
     clean: cleanState.status === "running",
     apps: appsState.loading,
-    large: fileFinders.large.state.running || fileFinders.old.state.running || emptyFinder.state.running,
+    large: fileFinders.large.state.running || fileFinders.old.state.running || fileFinders.screenshots.state.running || emptyFinder.state.running,
     duplicates: duplicateFinder.state.running,
   });
 

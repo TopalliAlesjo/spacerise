@@ -417,10 +417,10 @@ pub fn plan_uninstall(id: &str, include_data: bool, guard: &SafetyGuard) -> Resu
 }
 
 /// Uninstalls an app that Spacerise does not move to the trash itself, as its
-/// [`Removal`] says. There is no preview and no undo: ask the user first. The app is looked up
+/// [`Removal`] says, and returns the app as it was, for [`left_behind`]. There is no preview and no undo: ask the user first. The app is looked up
 /// again, so only its id has to be right. [`Error::Cancelled`] when the user refuses the
 /// administrator rights that Windows asks for.
-pub fn start_uninstall(id: &str, guard: &SafetyGuard) -> Result<UninstallStart> {
+pub fn start_uninstall(id: &str, guard: &SafetyGuard) -> Result<(UninstallStart, AppEntry)> {
     let app = find_apps(guard)?
         .into_iter()
         .find(|a| a.id == id)
@@ -431,11 +431,27 @@ pub fn start_uninstall(id: &str, guard: &SafetyGuard) -> Result<UninstallStart> 
         })));
     }
     #[cfg(windows)]
-    return windows::remove(&app);
+    return windows::remove(&app).map(|start| (start, app));
     #[cfg(target_os = "linux")]
-    return linux::open_software_centre().map(|()| UninstallStart::SystemPage);
+    return linux::open_software_centre().map(|()| (UninstallStart::SystemPage, app));
     #[cfg(not(any(windows, target_os = "linux")))]
     Err(unknown_app(id))
+}
+
+/// The folders with data that `app` left behind, once it is gone. Empty while it is installed.
+pub fn left_behind(app: &AppEntry, guard: &SafetyGuard) -> Result<Vec<PathBuf>> {
+    if is_installed(&app.id, guard)? {
+        return Ok(Vec::new());
+    }
+    let known = app.data.iter().map(|data| data.path.clone());
+    let mut found: Vec<PathBuf> = known
+        .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
+        .collect();
+    found.extend(crate::finders::leftovers::of_app(
+        &app.name,
+        app.publisher.as_deref(),
+    ));
+    Ok(found)
 }
 
 /// Whether the app with this id is still there.

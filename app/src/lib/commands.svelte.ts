@@ -1,8 +1,9 @@
 // Everything the quick actions palette can do: open a page or start something harmless.
 // Nothing here removes files: the closest it gets is opening the page where that is reviewed.
 import { open } from "@tauri-apps/plugin-dialog";
-import { exportFolder, notice, openStartupPage, openTrash, PAGES, scanState, setTheme, startScan, ui, type View } from "./app.svelte";
+import { exportFolder, notice, openChanges, openStartupPage, openTrash, PAGES, scanState, setTheme, startScan, ui, type View } from "./app.svelte";
 import * as api from "./api";
+import { startCheck } from "./check.svelte";
 import { cleanState, runAnalysis } from "./clean.svelte";
 import { filesOptions, type FilesTab } from "./finders.svelte";
 import { setLanguage, t } from "./i18n.svelte";
@@ -74,12 +75,23 @@ export function commands(): Command[] {
   const pages: Command[] = PAGES.map((p) => ({ id: p.view, label: p.label, icon: p.icon, words: PAGE_WORDS[p.view], page: p.view, run: () => (ui.view = p.view) }));
   const scanning = scanState.status === "scanning";
   const actions: (Command | false)[] = [
+    {
+      id: "check",
+      label: "Check everything",
+      icon: "sparkles",
+      words: "full check scan computer analyze all controllo completo controllare controlla analizzare analizza computer pulizia",
+      run: () => {
+        ui.view = "overview";
+        startCheck();
+      },
+    },
     { id: "free", label: "Find what can be cleaned", icon: "sparkles", words: "free up space analyze cache junk clear delete liberare libera spazio analizzare analizza pulizia pulire pulisci cancellare cancella eliminare elimina svuotare svuota", run: freeUpSpace },
     !scanning && { id: "scan-folder", label: "Scan a folder…", icon: "folder", words: "choose space map analyze scegliere scegli mappa analizzare analizza spazio", run: chooseAndScan },
     !scanning && ui.home !== null && { id: "scan-home", label: "Scan your home folder", icon: "scan", words: "space map user mappa utente personale spazio analizzare", run: () => ui.home && startScan(ui.home) },
     { id: "uninstall", label: "Uninstall an app", icon: "apps", words: "remove program software delete application programmi programma disinstallare rimuovere rimuovi eliminare elimina cancellare cancella applicazione", run: () => (ui.view = "apps") },
     { id: "large-files", label: "Find large files", icon: "file", words: "big size delete videos movies photos pictures grossi grandi pesanti dimensione video film foto immagini cancellare cancella", run: () => openFiles("large") },
     { id: "old-files", label: "Find old files", icon: "history", words: "unused delete downloads not used inutilizzati scaricati usati cancellare cancella", run: () => openFiles("old") },
+    { id: "screenshots", label: "Find old screenshots", icon: "image", words: "screen shots pictures desktop schermate schermata immagini scrivania cancellare cancella", run: () => openFiles("screenshots") },
     { id: "empty-folders", label: "Find empty folders", icon: "folder", words: "directories directory cancellare cancella vuote", run: () => openFiles("empty") },
     { id: "duplicates-find", label: "Find duplicate files", icon: "copy", words: "copies same identical photos pictures delete copie doppi doppioni uguali foto immagini cancellare cancella", run: () => (ui.view = "duplicates") },
     { id: "dll", label: "Who uses a DLL file?", icon: "question", words: "dlls library driver ocx sys verify which program libreria verificare verifica quale programma serve", run: lookUpLibrary },
@@ -90,6 +102,7 @@ export function commands(): Command[] {
       words: "startup background login autostart boot slow avvio automatico accesso accensione lento background",
       run: openStartupPage,
     },
+    { id: "changes", label: "What changed on this computer", icon: "trend", words: "installed updated removed apps grew new recent novita installate aggiornate rimosse cresciute recenti cambiato", run: openChanges },
     { id: "undo", label: "Undo a clean", icon: "undo", words: "restore put back history recover ripristinare ripristina recuperare recupera annullare cronologia", run: () => (ui.view = "history") },
     scanState.status === "done" && { id: "export", label: "Export the space map as CSV…", icon: "export", words: "excel spreadsheet save table foglio salva tabella", run: exportCurrent },
     { id: "trash", label: "Open Trash", icon: "trash", words: "bin recycle empty cestino svuotare svuota", run: openTrash },

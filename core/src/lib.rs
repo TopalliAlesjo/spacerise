@@ -5,6 +5,7 @@
 
 pub mod analyze;
 pub mod apps;
+pub mod changes;
 pub mod clean;
 mod delete;
 pub mod disk_history;

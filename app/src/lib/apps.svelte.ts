@@ -1,6 +1,6 @@
 // The installed applications. Kept here so the list is still there when the user comes back.
 import * as api from "./api";
-import { cancelTask, runTask, whenFree } from "./tasks.svelte";
+import { cancelTask, runTask, whenFree, type Outcome } from "./tasks.svelte";
 
 export const appsState = $state({
   apps: null as api.AppView[] | null,
@@ -16,24 +16,27 @@ let generation = 0;
 
 /** Reads the list; asks first if that stops something else. */
 export function loadApps() {
-  whenFree(load);
+  whenFree(measureApps);
 }
 
-async function load() {
+/** Without asking: for a caller that already did. */
+export async function measureApps(): Promise<Outcome> {
   const mine = ++generation;
   appsState.loading = true;
   appsState.error = "";
   appsState.paused = false;
   try {
     const apps = await runTask("apps", api.listApps);
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     appsState.apps = apps;
     appsState.stale = false;
+    return "done";
   } catch (e) {
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     const message = api.errorMessage(e);
     if (message === "cancelled") appsState.paused = true;
     else appsState.error = message;
+    return message === "cancelled" ? "cancelled" : "failed";
   } finally {
     if (mine === generation) appsState.loading = false;
   }

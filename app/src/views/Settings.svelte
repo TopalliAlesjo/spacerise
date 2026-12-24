@@ -8,6 +8,7 @@
 <script lang="ts">
   import { i18n, LANGUAGES, setLanguage, t, tb } from "../lib/i18n.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { check, setAutoCheck } from "../lib/check.svelte";
   import Icon from "../components/Icon.svelte";
   import { shortPath } from "../lib/format";
   import { revealLabel, scanState, showInFileManager, ui } from "../lib/app.svelte";
@@ -32,23 +33,29 @@
     }
   }
 
-  async function setAsk(ask: boolean) {
+  async function setAsk(box: HTMLInputElement) {
+    const ask = box.checked;
     try {
       settings = await api.setForceWithoutAsking(!ask);
+      error = "";
     } catch (e) {
       error = api.errorMessage(e);
+      box.checked = !ask;
     }
   }
 
   let forgotten = $state(false);
 
-  async function setHistory(keep: boolean) {
+  async function setHistory(box: HTMLInputElement) {
+    const keep = box.checked;
     try {
       settings = await api.setKeepScanHistory(keep);
       forgotten = false;
       if (!keep && scanState.summary) scanState.summary.changes = null;
+      error = "";
     } catch (e) {
       error = api.errorMessage(e);
+      box.checked = !keep;
     }
   }
 
@@ -95,6 +102,17 @@
   </section>
 
   <section class="card block">
+    <h2>{t("Automatic check")}</h2>
+    <label class="toggle">
+      <input type="checkbox" checked={check.auto} onchange={(e) => setAutoCheck(e.currentTarget.checked)} />
+      <span>
+        {t("Check by itself when I open Spacerise")}<br />
+        <span class="muted">{t("At most twice a day. It only looks: nothing is removed until you confirm.")}</span>
+      </span>
+    </label>
+  </section>
+
+  <section class="card block">
     <div class="block-head">
       <div>
         <h2>{t("Protected folders")}</h2>
@@ -126,7 +144,7 @@
     <section class="card block">
       <h2>{t("Clean anyway")}</h2>
       <label class="toggle">
-        <input type="checkbox" checked={!settings.forceWithoutAsking} onchange={(e) => setAsk(e.currentTarget.checked)} />
+        <input type="checkbox" checked={!settings.forceWithoutAsking} onchange={(e) => setAsk(e.currentTarget)} />
         <span>
           {t("Ask before cleaning skipped items anyway")}
           <span class="muted">— {t("when off, Clean anyway starts right away if items go to the Trash. Permanent deletion always asks.")}</span>
@@ -139,10 +157,10 @@
     <section class="card block">
       <h2>{t("Scan history")}</h2>
       <label class="toggle">
-        <input type="checkbox" checked={settings.keepScanHistory} onchange={(e) => setHistory(e.currentTarget.checked)} />
+        <input type="checkbox" checked={settings.keepScanHistory} onchange={(e) => setHistory(e.currentTarget)} />
         <span>
           {t("Show what changed over time")}
-          <span class="muted">— {t("after each scan, keeps the paths and sizes of the larger folders (nothing about files), and the free space of your disks over time, on this computer only.")}</span>
+          <span class="muted">— {t("keeps the sizes of the larger folders after each scan (nothing about files), the free space of your disks, and the list of your apps and startup programs, on this computer only.")}</span>
         </span>
       </label>
       {#if settings.keepScanHistory}

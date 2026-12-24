@@ -137,7 +137,7 @@ function removeByPath(target: string) {
 // ── Scenarios ────────────────────────────────────────────────────────────────
 // Chosen in the address, for example `/?apps=300&disk=full&slow`:
 //   apps=300|empty|error|twice|windows|broken · disk=full · history=none|one · folders=empty|error|many · slow
-//   undo=ok|error · export=error|cancel · dll=error · preview=error · quit=error · refuse
+//   undo=ok|error · export=error|cancel · changes=none · dll=error · preview=error · quit=error · refuse
 const scenario = new URLSearchParams(location.search);
 const is = (name: string, value: string) => scenario.get(name) === value;
 
@@ -436,6 +436,22 @@ export const handlers: Record<string, Handler> = {
     record.restorable = 0;
     return { restored: restored.length, failed: results.length - restored.length, bytes: restored.reduce((s, r) => s + r.size, 0), scanOutdated: scanned, results };
   },
+  purge_clean: async (args) => {
+    await sleep(scenario.has("slow") ? 6000 : 700);
+    if (is("purge", "error")) throw "the Trash cannot be read without Full Disk Access";
+    const record = history.find((r) => r.id === args.id);
+    const trashed: { path: string; size: number }[] = record.results.filter((r: { outcome: { status: string }; restored: boolean }) => r.outcome.status === "trashed" && !r.restored);
+    const stays = is("purge", "partly") ? trashed.splice(0, 1) : [];
+    record.restorable = stays.length;
+    return { deleted: trashed.length, bytes: trashed.reduce((s, r) => s + r.size, 0), problems: stays.map((r) => ({ path: r.path, message: "contains files to verify" })) };
+  },
+  left_behind: async () => (await sleep(400), is("left", "none") ? null : { count: 2, size: 1.712e9 }),
+  preview_left_behind: async (args) => {
+    await sleep(400);
+    if (is("left", "none")) return null;
+    const name = String(args.id).split(":").pop();
+    return mockPlan([item(`/Users/demo/AppData/Roaming/${name}`, 412e6, "review", "user", "leftovers"), item(`/Users/demo/AppData/Local/${name}`, 1.3e9, "review", "user", "leftovers")], []);
+  },
   disk_history: () => mockDiskHistory(),
   export_scan: async () => {
     await sleep(500);
@@ -582,6 +598,32 @@ export const handlers: Record<string, Handler> = {
       .filter((f) => !args.fileType || f.fileType === args.fileType)
       .sort((a, b) => b.size - a.size);
     return { roots: ["/Users/demo"], files };
+  },
+  recent_changes: () => {
+    if (is("changes", "none")) return { since: nowSecs() - 60, events: [] };
+    const event = (days: number, kind: string, name: string, extra: Record<string, unknown> = {}) => ({ time: nowSecs() - days * DAY - 60, kind, name, from: null, to: null, bytes: 0, ...extra });
+    return {
+      since: nowSecs() - 24 * DAY,
+      events: [
+        event(0, "grew", "Xcode", { bytes: 15.2e9 }),
+        event(0, "startsItself", "Spotify"),
+        event(1, "updated", "Slack", { from: "4.41.105", to: "4.42.117" }),
+        event(1, "installed", "Blender", { to: "4.2.1", bytes: 1.1e9 }),
+        event(4, "removed", "Old Editor", { bytes: 860e6 }),
+        event(12, "updated", "OBS Studio", { from: "30.2", to: "31.0" }),
+      ],
+    };
+  },
+  screenshots: async (args) => {
+    await beginOperation()(250);
+    const shot = (path: string, size: number, days: number) => ({ path, size, mtime: nowSecs() - days * DAY, lastUsed: nowSecs() - days * DAY, fileType: "image" });
+    const files = [
+      shot("/Users/demo/Desktop/Screenshot 2025-03-04 at 10.12.05.png", 4.1e6, 660),
+      shot("/Users/demo/Pictures/Screenshots/Screenshot 2025-11-18.png", 2.8e6, 401),
+      shot("/Users/demo/Desktop/Screenshot 2026-07-02 at 18.40.11.png", 3.4e6, 175),
+      shot("/Users/demo/Downloads/screenshot-map.png", 1.2e6, 64),
+    ].filter((f) => f.mtime < nowSecs() - (args.days as number) * DAY && !cleanedPaths.has(f.path));
+    return { roots: ["/Users/demo/Desktop", "/Users/demo/Pictures", "/Users/demo/Downloads"], files };
   },
   old_files: async () => {
     await beginOperation()(300);

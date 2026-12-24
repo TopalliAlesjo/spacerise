@@ -58,7 +58,7 @@ pub enum RestoreStatus {
 }
 
 /// Why an item was not put back.
-type Stop = (RestoreStatus, String);
+pub(super) type Stop = (RestoreStatus, String);
 
 fn missing() -> Stop {
     let message = "no longer in the trash".into();
@@ -77,14 +77,7 @@ fn failed(message: impl Into<String>) -> Stop {
 /// Puts back what the logged clean `id` moved to the trash, and notes it in the log. An error
 /// means that nothing was touched.
 pub fn restore(journal: &Journal, id: &str, guard: &SafetyGuard) -> Result<RestoreReport> {
-    let trash = Trash {
-        places: TrashPlaces::of(guard),
-        listed: listed_items().map_err(|message| Error::Tool {
-            tool: "trash".into(),
-            message,
-        })?,
-    };
-    restore_from(&trash, journal, id, guard)
+    restore_from(&Trash::open(guard)?, journal, id, guard)
 }
 
 /// Like [`restore`], with a stand-in for the trash that the system keeps no record of.
@@ -102,11 +95,33 @@ pub(super) fn restore_unlisted(
     restore_from(&trash, journal, id, guard)
 }
 
-/// The trash as seen by a restore.
-struct Trash {
+/// The trash as seen by a restore or a purge.
+pub(super) struct Trash {
     places: TrashPlaces,
     /// What the system knows about each item, where it keeps such a record.
     listed: Option<Vec<Listed>>,
+}
+
+impl Trash {
+    pub(super) fn open(guard: &SafetyGuard) -> Result<Trash> {
+        let listed = listed_items().map_err(|message| Error::Tool {
+            tool: "trash".into(),
+            message,
+        })?;
+        Ok(Trash {
+            places: TrashPlaces::of(guard),
+            listed,
+        })
+    }
+
+    /// The logged clean with this id.
+    pub(super) fn record(&self, journal: &Journal, id: &str) -> Result<Record> {
+        journal
+            .read_with(&self.places)?
+            .into_iter()
+            .find(|r| r.id() == id)
+            .ok_or_else(|| Error::InvalidInput("this clean is not in the log".into()))
+    }
 }
 
 fn restore_from(
@@ -115,11 +130,7 @@ fn restore_from(
     id: &str,
     guard: &SafetyGuard,
 ) -> Result<RestoreReport> {
-    let record = journal
-        .read_with(&trash.places)?
-        .into_iter()
-        .find(|r| r.id() == id)
-        .ok_or_else(|| Error::InvalidInput("this clean is not in the log".into()))?;
+    let record = trash.record(journal, id)?;
     let items: Vec<(usize, &EntryResult)> = record
         .report
         .results
@@ -187,19 +198,42 @@ fn put_back(
     item: Option<&Trashed>,
     guard: &SafetyGuard,
 ) -> std::result::Result<(), Stop> {
+    if let (Some(item), Some(name)) = (item, path.file_name()) {
+        guard
+            .check_destination(path, &item.folder.join(name))
+            .map_err(|refusal| failed(refusal.to_string()))?;
+    }
+    let item = verify(trash, path, item)?;
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(forged());
+    };
+    // The folder as written must still be the one it was, not a link to somewhere else.
+    if !same_path(&canonical_deep(parent), &item.folder) {
+        return Err(moved_folder());
+    }
+    sys::put_back(&item.location, &item.folder, name)
+}
+
+fn forged() -> Stop {
+    failed("the clean log does not match the trash")
+}
+
+/// Whether the item the log speaks of is in the user's trash, is still the same, and came from
+/// `path`.
+pub(super) fn verify<'a>(
+    trash: &Trash,
+    path: &Path,
+    item: Option<&'a Trashed>,
+) -> std::result::Result<&'a Trashed, Stop> {
     let Some(item) = item else {
         return Err(failed(
             "it is not known where it is in the trash: put it back by hand",
         ));
     };
-    let forged = || failed("the clean log does not match the trash");
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+    let Some(name) = path.file_name() else {
         return Err(forged());
     };
     let real = item.folder.join(name);
-    guard
-        .check_destination(path, &real)
-        .map_err(|refusal| failed(refusal.to_string()))?;
     if !trash.places.contains(&item.location) {
         return Err(forged());
     }
@@ -221,11 +255,7 @@ fn put_back(
     if !came_from_there {
         return Err(forged());
     }
-    // The folder as written must still be the one it was, not a link to somewhere else.
-    if !same_path(&canonical_deep(parent), &item.folder) {
-        return Err(moved_folder());
-    }
-    sys::put_back(&item.location, &item.folder, name)
+    Ok(item)
 }
 
 fn moved_folder() -> Stop {
@@ -321,26 +351,8 @@ mod sys {
             }
             Err(e) => return Err(failed(std::io::Error::from(e).to_string())),
         }
-        forget_info(location);
+        crate::providers::trash_bin::forget_info(location);
         Ok(())
-    }
-
-    /// Linux keeps a note next to each item, which has no use once the item is back.
-    fn forget_info(location: &Path) {
-        if cfg!(target_os = "macos") {
-            return;
-        }
-        let (Some(files), Some(name)) = (location.parent(), location.file_name()) else {
-            return;
-        };
-        if files.file_name() == Some(OsStr::new("files"))
-            && let Some(trash) = files.parent()
-        {
-            let mut info = name.to_owned();
-            info.push(".trashinfo");
-            // Best effort: a leftover note is ignored by file managers.
-            let _ = std::fs::remove_file(trash.join("info").join(info));
-        }
     }
 }
 
@@ -386,7 +398,7 @@ mod sys {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     #[cfg(target_os = "macos")]
     use crate::apps::AppFolders;
@@ -397,17 +409,17 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     /// A fake home with a fake trash next to it.
-    struct World {
+    pub(in crate::clean) struct World {
         _dir: tempfile::TempDir,
-        root: PathBuf,
-        home: PathBuf,
+        pub root: PathBuf,
+        pub home: PathBuf,
         guard: SafetyGuard,
-        journal: Journal,
-        trash: Trash,
+        pub journal: Journal,
+        pub trash: Trash,
     }
 
     impl World {
-        fn new() -> World {
+        pub fn new() -> World {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
             let home = root.join("users/me");
@@ -437,7 +449,7 @@ mod tests {
             }
         }
 
-        fn write(&self, path: &str, text: &str) -> PathBuf {
+        pub fn write(&self, path: &str, text: &str) -> PathBuf {
             let path = self.home.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, text).unwrap();
@@ -445,7 +457,7 @@ mod tests {
         }
 
         /// Moves a path to the fake trash, as the system would.
-        fn throw_away(&self, path: &Path) -> EntryResult {
+        pub fn throw_away(&self, path: &Path) -> EntryResult {
             let folder = path.parent().unwrap().canonicalize().unwrap();
             let location = self.root.join("bin").join(path.file_name().unwrap());
             fs::rename(path, &location).unwrap();
@@ -465,7 +477,7 @@ mod tests {
             }
         }
 
-        fn log(&self, results: Vec<EntryResult>) -> String {
+        pub fn log(&self, results: Vec<EntryResult>) -> String {
             let report = CleanReport {
                 id: None,
                 mode: Mode::Trash,
@@ -480,7 +492,7 @@ mod tests {
             self.journal.append("test", &report).unwrap()
         }
 
-        fn undo(&self, id: &str) -> Result<RestoreReport> {
+        pub fn undo(&self, id: &str) -> Result<RestoreReport> {
             restore_from(&self.trash, &self.journal, id, &self.guard)
         }
 
@@ -490,7 +502,7 @@ mod tests {
             self.undo(&id).unwrap().results.remove(0)
         }
 
-        fn record(&self, id: &str) -> Record {
+        pub fn record(&self, id: &str) -> Record {
             let records = self.journal.read_with(&self.trash.places).unwrap();
             records.into_iter().find(|r| r.id() == id).unwrap()
         }

@@ -15,9 +15,11 @@
   import Palette from "./components/Palette.svelte";
   import LibraryLookup from "./components/LibraryLookup.svelte";
   import PageError from "./components/PageError.svelte";
+  import PurgeQuestion from "./components/PurgeQuestion.svelte";
   import StopQuestion from "./components/StopQuestion.svelte";
   import { engineInfo, userFolders } from "./lib/api";
-  import { cleanFinished, closePreview, notice, PAGES, preview, restoreScan, reviewItems, reviewPaths, ui, type View } from "./lib/app.svelte";
+  import { cleanFinished, closePreview, notice, PAGES, preview, purging, restoreScan, reviewItems, reviewPaths, ui, type View } from "./lib/app.svelte";
+  import { autoCheck } from "./lib/check.svelte";
   import { lookup } from "./lib/commands.svelte";
   import { keepFocus } from "./lib/focus";
   import { tasks } from "./lib/tasks.svelte";
@@ -86,10 +88,11 @@
         ui.version = info.version;
       })
       .catch(() => {});
-    userFolders()
+    const home = userFolders()
       .then((f) => (ui.home = f.home))
       .catch(() => {});
-    restoreScan().catch(() => {});
+    const restored = restoreScan().catch(() => {});
+    Promise.all([home, restored]).then(() => onboarded && autoCheck());
   });
 </script>
 
@@ -141,6 +144,7 @@
     <CleanPreview plan={preview.plan} onClose={closePreview} onDone={cleanFinished} />
   {/if}
   {#if lookup.path}<LibraryLookup path={lookup.path} onClose={() => (lookup.path = "")} />{/if}
+  {#if purging.ask}<PurgeQuestion />{/if}
   {#if tasks.waiting}<StopQuestion />{/if}
 </div>
 

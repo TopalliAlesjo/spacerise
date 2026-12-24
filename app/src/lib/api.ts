@@ -352,6 +352,16 @@ export interface RestoreReport {
 /** Puts the items of a clean back where they were. Never overwrites anything. */
 export const restoreClean = (id: string) => invoke<RestoreReport>("restore_clean", { id });
 
+export interface PurgeReport {
+  deleted: number;
+  bytes: number;
+  /** Items that are still in the trash. */
+  problems: { path: string; message: string }[];
+}
+
+/** Deletes for good what a clean moved to the trash, and nothing else in there. Ask first. */
+export const purgeClean = (id: string) => invoke<PurgeReport>("purge_clean", { id });
+
 // ── Finders ───────────────────────────────────────────────────────────────────
 
 export type FileType = "video" | "image" | "audio" | "archive" | "disk-image" | "installer" | "document" | "other";
@@ -420,6 +430,8 @@ export function largeFiles(
   return invoke<FoundFiles>("large_files", { minSize, limit, fileType, onProgress: channel });
 }
 
+/** Pictures of the screen on the Desktop, in Pictures and in Downloads, oldest first. */
+export const screenshots = (days: number) => invoke<FoundFiles>("screenshots", { days });
 export const oldFiles = (months: number, minSize: number) => invoke<FoundFiles>("old_files", { months, minSize });
 
 export function duplicates(root: string, minSize: number, onProgress: (p: DuplicateProgress) => void) {
@@ -497,7 +509,31 @@ export const previewUninstall = (id: string, includeData: boolean) =>
   invoke<PlanView>("preview_uninstall", { id, includeData });
 /** No preview and no undo: ask first. */
 export const startUninstall = (id: string) => invoke<"removed" | "started" | "systemPage">("start_uninstall", { id });
+/** How much the app that was just uninstalled left behind; null when there is nothing. */
+export const leftBehind = (id: string) => invoke<{ count: number; size: number } | null>("left_behind", { id });
+export const previewLeftBehind = (id: string) => invoke<PlanView | null>("preview_left_behind", { id });
 export const appInstalled = (id: string) => invoke<boolean>("app_installed", { id });
+
+// ── What changed on this computer ─────────────────────────────────────────────
+
+export interface ChangeEvent {
+  /** When Spacerise noticed it, Unix seconds. */
+  time: number;
+  kind: "installed" | "updated" | "removed" | "grew" | "startsItself";
+  name: string;
+  from: string | null;
+  to: string | null;
+  /** Installed, removed: its size, 0 when unknown. Grew: how much more it takes. */
+  bytes: number;
+}
+
+export interface RecentChanges {
+  /** Null: nothing to compare with yet, or the history is off. */
+  since: number | null;
+  events: ChangeEvent[];
+}
+
+export const recentChanges = () => invoke<RecentChanges>("recent_changes");
 
 // ── Free-space trend and export ───────────────────────────────────────────────
 

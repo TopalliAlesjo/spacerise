@@ -6,6 +6,7 @@
 pub mod duplicates;
 pub mod empty;
 pub mod leftovers;
+pub mod screenshots;
 pub mod types;
 
 use std::path::{Path, PathBuf};

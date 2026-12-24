@@ -2,12 +2,15 @@
 // where every scan and search goes through, so that the user is asked before that happens.
 import * as api from "./api";
 
+/** How a long task ended. "cancelled" also when another one took its place. */
+export type Outcome = "done" | "failed" | "cancelled";
+
 export type Task = "scan" | "analysis" | "apps" | "search";
 
 export const tasks = $state({
   running: null as Task | null,
   /** Files are being moved: nothing else may start until it ends. */
-  changing: null as "clean" | "restore" | null,
+  changing: null as "clean" | "restore" | "purge" | null,
   /** A start that waits for the user's answer. */
   waiting: null as { start: () => void } | null,
 });
@@ -37,8 +40,8 @@ export function whenFree(start: () => void) {
   else start();
 }
 
-/** Marks a clean or an undo as under way. */
-export async function whileChanging<T>(kind: "clean" | "restore", work: () => Promise<T>): Promise<T> {
+/** Marks a clean, an undo or a purge as under way. */
+export async function whileChanging<T>(kind: "clean" | "restore" | "purge", work: () => Promise<T>): Promise<T> {
   tasks.changing = kind;
   try {
     return await work();

@@ -27,6 +27,10 @@ desktop app (in English and Italian) and a command-line tool built on the same R
 - **See** what takes up space with an interactive treemap and a sortable list. It scans
   a million files in about two seconds on a modern SSD. Find anything by name, and see what
   grew since your last scan.
+- **Check everything with one click:** junk, applications, large files, duplicates in Downloads and
+  old screenshots, summed up on one page.
+- **What changed:** apps installed, updated, removed or grown, and programs that began to start by
+  themselves, without a background service.
 - **Find** what is safe to remove: app caches, `node_modules`, Rust `target/`, Xcode
   DerivedData, package manager caches, Docker leftovers, old logs, large and old files,
   duplicates, and empty folders.
@@ -35,7 +39,8 @@ desktop app (in English and Italian) and a command-line tool built on the same R
 - **Uninstall apps:** every installed app with its size, its data and when you last used it. On
   macOS Spacerise moves an app, and the data that is certainly its own, to the trash after the
   usual preview. On Windows one
-  click and a confirmation start the app's own uninstaller, or remove a Store app. On Linux it opens
+  click and a confirmation start the app's own uninstaller, or remove a Store app; then Spacerise
+  offers to remove the data folders it left behind. On Linux it opens
   your software centre.
 - **Clean up after uninstalled apps:** find the data folders that apps left behind when you
   removed them, conservatively (nothing of an app that is still installed).
@@ -88,7 +93,9 @@ easy path.
 1. **The trash first.** Files and folders are moved to the system trash, so you can restore
    them. Spacerise can also put a whole clean back for you: **Undo** right after a clean or in
    History, or `spacerise undo`. It never replaces anything that is at the original place by then.
-   Permanent deletion is a separate choice, and you have to type `DELETE` to confirm it.
+   Permanent deletion is a separate choice, and you have to type `DELETE` to confirm it. After a
+   clean you can also free its space at once: that asks first, and deletes only what that clean
+   moved to the trash.
 2. **You always see the plan.** Before anything happens you get the exact list of paths and
    sizes, and you can expand any folder to see every file. A **dry run** shows the result
    without changing anything.
@@ -153,10 +160,12 @@ What it stores stays on your computer:
 
 - the log of your cleans, with where each item is in the trash, so that it can be put back
 - the sizes of the larger folders after each scan, to show what changed
+- your apps with their version and size, and your startup programs, each time they are listed, and what
+  changed between two lists (kept 90 days)
 - the free space of each disk (at most one point every 6 hours, kept 400 days), to draw the trend
 - your settings, such as the folders you protected
 
-Scan history and free space can be turned off and deleted in Settings.
+Scan history, the changes and free space can be turned off and deleted in Settings.
 
 ## Command line
 
@@ -170,22 +179,25 @@ spacerise clean --category package-cache          # asks before moving to the tr
 spacerise duplicates ~/Pictures
 spacerise large ~ --min-size 1GB --type video
 spacerise old --months 6                # Downloads and Desktop
+spacerise screenshots --days 90         # old screenshots: Desktop, Pictures, Downloads
 spacerise empty ~/Documents             # folders with nothing in them
 spacerise remove ~/Downloads/old.iso    # previewed, moved to the trash
 spacerise inspect helper.dll            # who a DLL or driver belongs to
 spacerise apps                          # installed apps, largest first
 spacerise uninstall "Some App" --dry-run          # what would go: the app and its own data
 spacerise uninstall com.vendor.App      # macOS: to the trash; Windows: starts its uninstaller
+spacerise changes                       # apps installed, updated, removed or grown
 spacerise memory                        # RAM use and the apps using the most
 spacerise startup list                  # programs that start by themselves
 spacerise startup disable <id>          # turn one off (reversible: startup enable)
 spacerise history                       # past cleans, their ids, and what can be put back
 spacerise undo                          # put back what the last clean moved to the trash
+spacerise purge                         # free its space: delete for good what it moved there
 spacerise undo 3a63ea79 --yes           # another clean, without asking
 ```
 
-Every command accepts `--json` for scripts. `clean`, `remove`, `uninstall` and `undo`
-need `--yes` when they are not run in a terminal. `clean` and `remove` skip the trash with
+Every command accepts `--json` for scripts. `clean`, `remove`, `uninstall`, `undo`
+and `purge` need `--yes` when they are not run in a terminal. `clean` and `remove` skip the trash with
 `--permanent`. DLLs and drivers are listed as
 "to verify" and never removed, whatever the options.
 
@@ -205,7 +217,7 @@ an item could not be cleaned or when nothing asked for could be, `2` for wrong a
 | App leftovers | data of apps that are no longer installed: `~/Library/Containers` and Application Support on macOS, unused AppData folders on Windows, Flatpak and Snap data on Linux |
 | Trash | size of the trash, with an option to empty it |
 
-Plus **large files** (any size threshold), **old files** in Downloads and Desktop,
+Plus **large files** (any size threshold), **old files** in Downloads and Desktop, **old screenshots**,
 **duplicates** (size, then partial hash, then full BLAKE3 hash), and **empty folders** (leaving out
 hidden folders, projects, repositories, databases and every other place where software may expect its
 folder to be).

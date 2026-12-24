@@ -9,7 +9,7 @@
   import { fileFinders, filesOptions as options, findFiles } from "../lib/finders.svelte";
 
   const tab = $derived(options.tab);
-  const finder = $derived(fileFinders[tab === "old" ? "old" : "large"]);
+  const finder = $derived(fileFinders[tab === "empty" ? "large" : tab]);
   const selected = $derived(finder.selected);
   const { result, running, progress, error } = $derived(finder.state);
 
@@ -25,6 +25,7 @@
   <div class="tabs" role="group" aria-label={t("Large & old files")}>
     <button aria-pressed={tab === "large"} class:active={tab === "large"} onclick={() => (options.tab = "large")}>{t("Large files")}</button>
     <button aria-pressed={tab === "old"} class:active={tab === "old"} onclick={() => (options.tab = "old")}>{t("Old files")}</button>
+    <button aria-pressed={tab === "screenshots"} class:active={tab === "screenshots"} onclick={() => (options.tab = "screenshots")}>{t("Screenshots")}</button>
     <button aria-pressed={tab === "empty"} class:active={tab === "empty"} onclick={() => (options.tab = "empty")}>{t("Empty folders")}</button>
   </div>
 
@@ -50,6 +51,17 @@
           </select>
         </label>
         <span class="muted small">{t("Uses the last scan, or scans your home folder.")}</span>
+      {:else if tab === "screenshots"}
+        <label>
+          {t("Older than")}
+          <select bind:value={options.shotDays}>
+            <option value={30}>{t("1 month")}</option>
+            <option value={90}>{t("3 months")}</option>
+            <option value={180}>{t("6 months")}</option>
+            <option value={365}>{t("1 year")}</option>
+          </select>
+        </label>
+        <span class="muted small">{t("On the Desktop, in Pictures and in Downloads, by name.")}</span>
       {:else}
         <label>
           {t("Not used for")}
@@ -83,7 +95,7 @@
           files={result.files}
           {selected}
           dateOf={(f) => (tab === "old" ? f.lastUsed : f.mtime)}
-          dateLabel={tab === "old" ? t("Last used") : t("Modified")}
+          dateLabel={tab === "old" ? t("Last used") : tab === "screenshots" ? t("Taken") : t("Modified")}
         />
         <div class="bar card">
           <span>{@html th(selected.size === 1 ? "<strong>{count}</strong> file selected · <strong>{size}</strong>" : "<strong>{count}</strong> files selected · <strong>{size}</strong>", { count: formatCount(selected.size), size: formatBytes(selectedSize) })}</span>
@@ -91,12 +103,16 @@
         </div>
       {:else if tab === "large"}
         <EmptyState icon="check" heading={t("No files this large")} body={t("Try a smaller size or another type.")} />
+      {:else if tab === "screenshots"}
+        <EmptyState icon="check" heading={t("No old screenshots")} body={t("There are none older than that. Try a shorter time.")} />
       {:else}
         <EmptyState icon="check" heading={t("No old files")} body={t("Everything in Downloads and Desktop was used more recently than that. Try a shorter time.")} />
       {/if}
     {:else if !running && !error}
       {#if tab === "large"}
         <EmptyState icon="file" heading={t("Find the files that take the most space")} body={t("Choose a size and a type, then press Find. You decide what to remove from the list.")} />
+      {:else if tab === "screenshots"}
+        <EmptyState icon="image" heading={t("Find screenshots you no longer need")} body={t("They pile up on the Desktop. Choose how old they must be, then press Find. You decide what to remove from the list.")} />
       {:else}
         <EmptyState icon="history" heading={t("Find files you no longer use")} body={t("Choose how long a file must have been unused, then press Find. You decide what to remove from the list.")} />
       {/if}

@@ -10,7 +10,7 @@
   import type * as api from "../lib/api";
   import { folderName, formatBytes, formatCount, formatDate, formatDuration, shortPath } from "../lib/format";
   import { revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
-  import { duplicateFinder, duplicateOptions as options, findDuplicates } from "../lib/finders.svelte";
+  import { duplicateFinder, duplicateOptions as options, findDuplicates, removableCopies as removable } from "../lib/finders.svelte";
   import { needsVerify } from "../lib/verify";
 
   const selected = duplicateFinder.selected;
@@ -46,12 +46,6 @@
   function toggle(path: string) {
     if (selected.has(path)) selected.delete(path);
     else selected.add(path);
-  }
-
-  /** What removing copies could free: one copy always stays, and so does every DLL file. */
-  function removable(group: api.DuplicateGroup): number {
-    const candidates = group.files.filter((f) => !needsVerify(f.path)).length;
-    return Math.min(candidates, group.files.length - 1) * group.size;
   }
 
   const totalRemovable = $derived(report?.groups.reduce((s, g) => s + removable(g), 0) ?? 0);

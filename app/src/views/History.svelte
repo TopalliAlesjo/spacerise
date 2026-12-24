@@ -10,7 +10,9 @@
   import { t, tn, tb } from "../lib/i18n.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { formatBytes, formatCount, formatDateTime, shortPath } from "../lib/format";
-  import { openTrash, preview, restores, ui, undoClean } from "../lib/app.svelte";
+  import { historyOptions, openTrash, preview, purges, restores, ui, undoClean } from "../lib/app.svelte";
+  import Changes from "../components/Changes.svelte";
+  import FreeNow from "../components/FreeNow.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
   import RestoreResult from "../components/RestoreResult.svelte";
@@ -50,8 +52,10 @@
 
   const totalCleaned = $derived(records.filter((r) => r.mode !== "dryRun").reduce((sum, r) => sum + stillCleaned(r), 0));
 
+  const inTrash = (record: api.HistoryRecord) => record.results.filter((r) => r.outcome.status === "trashed" && !r.restored).reduce((sum, r) => sum + r.size, 0);
+
   /** Items moved to the trash still take up space until it is emptied. */
-  const usedTrash = $derived(records.some((r) => r.results.some((x) => x.outcome.status === "trashed" && !x.restored)));
+  const usedTrash = $derived(records.some((r) => r.restorable > 0));
 
   /** Keeps the amounts in line when some entries have an Undo button. */
   const anyUndo = $derived(records.some((r) => r.restorable > 0));
@@ -72,9 +76,9 @@
   <header>
     <div>
       <h1>{t("History")}</h1>
-      <p class="muted">{t("Every clean is logged on this computer only: what, when and how much.")}</p>
+      <p class="muted">{t("What you cleaned and what changed. It stays on this computer.")}</p>
     </div>
-    {#if records.length > 0}
+    {#if records.length > 0 && historyOptions.tab === "cleans"}
       <div class="total">
         <span class="muted">{t("Cleaned so far")}</span>
         <strong>{formatBytes(totalCleaned)}</strong>
@@ -82,6 +86,14 @@
     {/if}
   </header>
 
+  <div class="tabs" role="group" aria-label={t("History")}>
+    <button aria-pressed={historyOptions.tab === "cleans"} class:active={historyOptions.tab === "cleans"} onclick={() => (historyOptions.tab = "cleans")}>{t("Cleans")}</button>
+    <button aria-pressed={historyOptions.tab === "changes"} class:active={historyOptions.tab === "changes"} onclick={() => (historyOptions.tab = "changes")}>{t("What changed")}</button>
+  </div>
+
+  {#if historyOptions.tab === "changes"}
+    <Changes />
+  {:else}
   {#if usedTrash}
     <div class="trash-note">
       <span class="muted">{t("Items moved to the Trash free up space only when you empty it.")}</span>
@@ -120,6 +132,9 @@
             {/if}
           </div>
           {#if restores[record.id]}<div class="restore"><RestoreResult restore={restores[record.id]} /></div>{/if}
+          {#if purges[record.id] || (open.has(record.id) && record.restorable > 0)}
+            <div class="restore"><FreeNow id={record.id} count={record.restorable} size={inTrash(record)} /></div>
+          {/if}
           {#if open.has(record.id)}
             {#if record.unfinished}<p class="muted small cut">{t("Spacerise stopped before this clean ended. This is what it had done until then.")}</p>{/if}
             <ul class="items">
@@ -135,6 +150,7 @@
         </li>
       {/each}
     </ul>
+  {/if}
   {/if}
 </section>
 
@@ -156,6 +172,30 @@
 
   header p {
     margin: 4px 0 0;
+  }
+
+  .tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    width: fit-content;
+  }
+
+  .tabs button {
+    border: 0;
+    background: transparent;
+    padding: 5px 14px;
+    border-radius: 7px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .tabs button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
   }
 
   .total {

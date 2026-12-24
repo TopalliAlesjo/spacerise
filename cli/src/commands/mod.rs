@@ -2,6 +2,7 @@
 
 pub mod analyze;
 pub mod apps;
+pub mod changes;
 pub mod clean;
 pub mod disks;
 pub mod empty;
@@ -10,6 +11,7 @@ pub mod history;
 pub mod inspect;
 pub mod memory;
 pub mod protect;
+pub mod purge;
 pub mod rules;
 pub mod scan;
 pub mod startup;

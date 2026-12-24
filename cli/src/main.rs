@@ -45,12 +45,16 @@ enum Command {
     Apps,
     /// Move an app and its data to the trash (macOS), always previewed first.
     Uninstall(commands::apps::UninstallArgs),
+    /// Show apps installed, updated, removed or grown, and new startup programs.
+    Changes,
     /// Find files with identical content.
     Duplicates(commands::finders::DuplicatesArgs),
     /// List the largest files.
     Large(commands::finders::LargeArgs),
     /// List files not used for months (default: in Downloads and Desktop).
     Old(commands::finders::OldArgs),
+    /// List old screenshots on the Desktop, in Pictures and in Downloads.
+    Screenshots(commands::finders::ScreenshotsArgs),
     /// List folders with nothing in them (default: in your home folder).
     Empty(commands::empty::EmptyArgs),
     /// Show who a DLL or driver belongs to, and which programs near it use it.
@@ -67,6 +71,8 @@ enum Command {
     History(commands::history::HistoryArgs),
     /// Put back what a clean moved to the trash (the last clean, or one from `history`).
     Undo(commands::undo::UndoArgs),
+    /// Free the space of a clean: delete for good what it moved to the trash, and nothing else.
+    Purge(commands::purge::PurgeArgs),
     /// Show information about this build of the Spacerise engine.
     Info,
 }
@@ -97,8 +103,10 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         Command::Clean(args) => return commands::clean::run_clean(args, cli.json),
         Command::Remove(args) => return commands::clean::run_remove(args, cli.json),
         Command::Undo(args) => return commands::undo::run(args, cli.json),
+        Command::Purge(args) => return commands::purge::run(args, cli.json),
         Command::Uninstall(args) => return commands::apps::run_uninstall(args, cli.json),
         Command::Apps => commands::apps::run_list(cli.json),
+        Command::Changes => commands::changes::run(cli.json),
         Command::Scan(args) => commands::scan::run(args, cli.json),
         Command::Disks => commands::disks::run(cli.json),
         Command::Rules(args) => commands::rules::run(args, cli.json),
@@ -106,6 +114,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         Command::Duplicates(args) => commands::finders::run_duplicates(args, cli.json),
         Command::Large(args) => commands::finders::run_large(args, cli.json),
         Command::Old(args) => commands::finders::run_old(args, cli.json),
+        Command::Screenshots(args) => commands::finders::run_screenshots(args, cli.json),
         Command::Empty(args) => commands::empty::run(args, cli.json),
         Command::Inspect(args) => commands::inspect::run(args, cli.json),
         Command::Memory(args) => commands::memory::run(args, cli.json),

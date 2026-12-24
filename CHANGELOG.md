@@ -4,6 +4,36 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0]
+
+### Added
+
+- Check your computer: one button on the Overview looks at junk, your applications, your folders and
+  large files, duplicates in Downloads and old screenshots, one after the other. It can be stopped
+  at any time, and what was found so far stays.
+- Overview: how much is ready to free, with one step to the review; a bar that shows how much of the
+  disk can be freed; and a tile for each area with its three biggest entries.
+- What changed, in History: apps installed, updated or removed, apps that grew by 1 GB or more,
+  programs that began to start by themselves, and the folders that grew since the scan before.
+  There is no background service: changes are noticed when Spacerise lists your apps.
+- Old screenshots, in Large & old files: on the Desktop, in Pictures and in Downloads.
+- Free the space of a clean at once: right after it, or later in History, without opening the Trash.
+  Only what that clean moved there is deleted, after a question; the rest of the Trash stays.
+- Windows: when an app has been uninstalled, Spacerise looks for the data folders it left behind and
+  offers to move them to the Recycle Bin.
+- Automatic check, off unless you turn it on: the check starts when you open Spacerise.
+- `spacerise changes`, `spacerise screenshots` and `spacerise purge`.
+
+### Changed
+
+- The scan history setting also covers the list of apps and startup programs.
+
+### Fixed
+
+- Windows: black console windows no longer flash when Spacerise asks a system tool something.
+- Startup and Settings: a switch goes back to where it was when the change could not be made, and the
+  reason stays on screen.
+
 ## [0.5.2]
 
 ### Changed

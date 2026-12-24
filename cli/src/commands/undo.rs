@@ -24,11 +24,9 @@ pub struct UndoArgs {
 }
 
 /// The clean the user means: the last one, or the only one whose id starts like this.
-fn choose<'a>(records: &'a [Record], id: Option<&str>) -> Result<&'a Record> {
+pub(super) fn choose<'a>(records: &'a [Record], id: Option<&str>) -> Result<&'a Record> {
     let Some(id) = id else {
-        return records
-            .first()
-            .ok_or_else(|| anyhow!("no cleans yet: there is nothing to undo"));
+        return records.first().ok_or_else(|| anyhow!("no cleans yet"));
     };
     let wanted = id.to_ascii_lowercase();
     let mut matches = records
@@ -87,7 +85,7 @@ pub fn run(args: &UndoArgs, json: bool) -> Result<ExitCode> {
     })
 }
 
-fn print_preview(record: &Record) {
+pub(super) fn print_preview(record: &Record) {
     outln!(
         "Clean of {} ({}):",
         date_time(record.report.started_at),

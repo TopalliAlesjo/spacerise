@@ -10,6 +10,7 @@ use spacerise_core::analyze::now_secs;
 use spacerise_core::finders::duplicates::{
     DuplicateOptions, DuplicateProgress, DuplicateReport, find_duplicates,
 };
+use spacerise_core::finders::screenshots::{default_roots, find_screenshots};
 use spacerise_core::finders::types::{FileType, TypeTotal, type_summary};
 use spacerise_core::finders::{FoundFile, default_old_roots, find_large, find_old};
 use spacerise_core::scan::NodeId;
@@ -89,6 +90,21 @@ pub async fn old_files(
             now_secs(),
             &cancel,
         )
+    })
+    .await
+    .map_err(err)?
+    .map_err(cancelled_or)?;
+    Ok(FoundFiles { roots, files })
+}
+
+/// Screenshots on the Desktop, in Pictures and in Downloads that are at least `days` days old.
+#[tauri::command]
+pub async fn screenshots(state: State<'_, AppState>, days: u32) -> CmdResult<FoundFiles> {
+    let cancel = state.begin_operation()?;
+    let roots = default_roots();
+    let search = roots.clone();
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        find_screenshots(&search, days, now_secs(), &cancel)
     })
     .await
     .map_err(err)?

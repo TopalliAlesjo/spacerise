@@ -30,6 +30,8 @@
         {t("A clean is running. Start this search when it ends.")}
       {:else if tasks.changing === "restore"}
         {t("Items are being put back. Start this search when it ends.")}
+      {:else if tasks.changing === "purge"}
+        {t("Space is being freed. Start this search when it ends.")}
       {:else if tasks.running === "scan"}
         {t("A scan is running. Starting this search stops it.")}
       {:else if tasks.running === "analysis"}

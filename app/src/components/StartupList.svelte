@@ -51,7 +51,7 @@
       : "{name} will no longer start by itself.";
   }
 
-  async function toggle(item: api.StartupItem) {
+  async function toggle(item: api.StartupItem, box: HTMLInputElement) {
     if (busy) return;
     busy = item.id;
     message = "";
@@ -64,7 +64,11 @@
         : t("{name} will start by itself again.", { name: item.name });
       await load();
     } catch (e) {
-      error = api.errorMessage(e);
+      const failure = api.errorMessage(e);
+      // It may be off and only not stopped: the list knows. The browser has already moved the switch.
+      await load();
+      box.checked = items?.find((i) => i.id === item.id)?.enabled ?? item.enabled;
+      error = failure;
     } finally {
       busy = null;
     }
@@ -93,6 +97,7 @@
     error = "";
     let done = 0;
     let uncertain = 0;
+    let failure = "";
     for (const item of safeSuggested) {
       busy = item.id;
       try {
@@ -100,15 +105,17 @@
         done += 1;
         if (item.uncertain) uncertain += 1;
       } catch (e) {
-        error = api.errorMessage(e);
+        failure = api.errorMessage(e);
       }
     }
     busy = null;
-    message = tn(done, "{count} program will no longer start by itself.", "{count} programs will no longer start by themselves.", { count: done });
+    if (done > 0) message = tn(done, "{count} program will no longer start by itself.", "{count} programs will no longer start by themselves.", { count: done });
     if (uncertain > 0) {
       message += " " + tn(uncertain, "{count} of them was not stopped and may run until you restart the computer.", "{count} of them were not stopped and may run until you restart the computer.", { count: uncertain });
     }
     await load();
+    // Reading the list again clears the message of an earlier error.
+    if (failure) error = failure;
   }
 </script>
 
@@ -174,7 +181,7 @@
               disabled={!item.canChange}
               aria-disabled={busy !== null}
               onclick={(e) => busy && e.preventDefault()}
-              onchange={() => toggle(item)}
+              onchange={(e) => toggle(item, e.currentTarget)}
               aria-label={t("{name} starts automatically", { name: item.name })}
             />
             <span class="track" aria-hidden="true"><span class="thumb"></span></span>

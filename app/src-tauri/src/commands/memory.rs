@@ -33,9 +33,13 @@ pub async fn stop_application(request: QuitRequest) -> CmdResult<()> {
 /// Programs that start by themselves, suggested ones first.
 #[tauri::command]
 pub async fn startup_items() -> CmdResult<Vec<spacerise_core::startup::StartupItem>> {
-    tauri::async_runtime::spawn_blocking(spacerise_core::startup::list_startup_items)
-        .await
-        .map_err(err)
+    tauri::async_runtime::spawn_blocking(|| {
+        let items = spacerise_core::startup::list_startup_items();
+        super::changes::note(|log, now| log.record_startup(&items, now));
+        items
+    })
+    .await
+    .map_err(err)
 }
 
 /// Turns a program's automatic start on or off (and optionally stops it now).

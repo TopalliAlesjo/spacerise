@@ -3,6 +3,7 @@
 //! Errors are returned as plain strings: the frontend only displays them.
 
 pub mod apps;
+pub mod changes;
 pub mod clean;
 pub mod finders;
 pub mod memory;

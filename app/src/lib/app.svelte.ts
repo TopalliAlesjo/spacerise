@@ -4,7 +4,7 @@ import * as api from "./api";
 import { appsChanged } from "./apps.svelte";
 import { resetAnalysis } from "./clean.svelte";
 import { resetFinders } from "./finders.svelte";
-import { cancelTask, runTask, whenFree, whileChanging } from "./tasks.svelte";
+import { cancelTask, runTask, whenFree, whileChanging, type Outcome } from "./tasks.svelte";
 import { t, tb } from "./i18n.svelte";
 
 export type View = "overview" | "scan" | "clean" | "apps" | "large" | "duplicates" | "memory" | "history" | "settings";
@@ -55,6 +55,14 @@ export const memoryOptions = $state({ tab: "apps" as "apps" | "startup" });
 export function openStartupPage() {
   memoryOptions.tab = "startup";
   ui.view = "memory";
+}
+
+/** Which tab the History page shows. */
+export const historyOptions = $state({ tab: "cleans" as "cleans" | "changes" });
+
+export function openChanges() {
+  historyOptions.tab = "changes";
+  ui.view = "history";
 }
 
 /** "Show in Finder" / "Show in Explorer" / "Show in folder", depending on the OS. */
@@ -113,36 +121,41 @@ let generation = 0;
 
 /** Scans a folder; asks first if that stops something else. */
 export function startScan(path: string) {
-  whenFree(() => scan(path));
+  whenFree(() => {
+    ui.view = "scan";
+    scan(path);
+  });
 }
 
-async function scan(path: string) {
+/** Without asking, and without leaving the page: for a caller that already asked. */
+export async function scan(path: string): Promise<Outcome> {
   const mine = ++generation;
   scanState.status = "scanning";
   scanState.path = path;
   scanState.progress = null;
   scanState.error = "";
-  ui.view = "scan";
   try {
     const summary = await runTask("scan", () =>
       api.startScan(path, scanState.crossFilesystems, (p) => {
         if (mine === generation) scanState.progress = p;
       }),
     );
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     scanState.summary = summary;
     scanState.currentId = summary.root.id;
     scanState.status = "done";
     scanState.outdated = false;
+    return "done";
   } catch (e) {
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     const message = api.errorMessage(e);
     if (message === "cancelled") {
       leaveScan();
-    } else {
-      scanState.error = message;
-      scanState.status = "error";
+      return "cancelled";
     }
+    scanState.error = message;
+    scanState.status = "error";
+    return "failed";
   }
 }
 
@@ -180,7 +193,7 @@ export const preview = $state({
   cleans: 0,
 });
 
-async function openPreview(build: () => Promise<api.PlanView>, app: api.AppView | null = null) {
+async function openPreview(build: () => Promise<api.PlanView | null>, app: api.AppView | null = null) {
   preview.loading = true;
   notice.error = "";
   try {
@@ -200,6 +213,8 @@ export const reviewItems = (ids: number[]) => openPreview(() => api.previewClean
 export const reviewPaths = (paths: string[]) => openPreview(() => api.previewPaths(paths));
 export const reviewUninstall = (app: api.AppView, includeData: boolean) =>
   openPreview(() => api.previewUninstall(app.id, includeData), app);
+
+export const reviewLeftBehind = (id: string) => openPreview(() => api.previewLeftBehind(id));
 
 export function closePreview() {
   preview.plan = null;
@@ -245,6 +260,27 @@ export async function undoClean(id: string) {
     }
   } catch (e) {
     restores[id] = { running: false, report: null, error: api.errorMessage(e) };
+  }
+}
+
+// ── Free the space of a clean ─────────────────────────────────────────────────
+
+/** The clean whose space the user is asked about. */
+export const purging = $state({ ask: null as { id: string; count: number; size: number } | null });
+
+/** Results by clean, like those of an undo. */
+export const purges = $state<Record<string, { running: boolean; report: api.PurgeReport | null; error: string }>>({});
+
+export async function purgeClean(id: string) {
+  if (purges[id]?.running) return;
+  purges[id] = { running: true, report: null, error: "" };
+  try {
+    const report = await whileChanging("purge", () => api.purgeClean(id));
+    purges[id] = { running: false, report, error: "" };
+    // The trash is not part of any result on screen, but the disks and the history are.
+    preview.cleans += 1;
+  } catch (e) {
+    purges[id] = { running: false, report: null, error: api.errorMessage(e) };
   }
 }
 

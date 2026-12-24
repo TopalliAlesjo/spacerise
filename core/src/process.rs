@@ -75,7 +75,15 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<CommandOu
         tool: tool.clone(),
         message,
     };
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    // The desktop app has no console: Windows would open a black window for each tool.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

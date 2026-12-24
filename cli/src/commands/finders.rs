@@ -1,4 +1,4 @@
-//! `spacerise large`, `spacerise old` and `spacerise duplicates`. They only report;
+//! `spacerise large`, `old`, `screenshots` and `duplicates`. They only report;
 //! use `spacerise remove <paths>` to clean what they find (previewed, to the trash).
 
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use spacerise_core::analyze::now_secs;
 use spacerise_core::finders::duplicates::{
     DuplicateFile, DuplicateGroup, DuplicateOptions, DuplicateReport, find_duplicates,
 };
+use spacerise_core::finders::screenshots::{default_roots, find_screenshots};
 use spacerise_core::finders::types::FileType;
 use spacerise_core::finders::{FoundFile, default_old_roots, find_large, find_old};
 use spacerise_core::scan::{CancelToken, ScanOptions, scan};
@@ -49,6 +50,15 @@ pub struct OldArgs {
     /// Minimum size, e.g. 10MB.
     #[arg(long, default_value = "1MB")]
     pub min_size: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ScreenshotsArgs {
+    /// Folders to search (default: Desktop, Pictures and Downloads).
+    pub paths: Vec<PathBuf>,
+    /// At least this many days old.
+    #[arg(long, default_value_t = 30)]
+    pub days: u32,
 }
 
 #[derive(Debug, Args)]
@@ -195,6 +205,32 @@ pub fn run_old(args: &OldArgs, json: bool) -> Result<()> {
     if !to_verify.is_empty() {
         print_advice();
     }
+    Ok(())
+}
+
+pub fn run_screenshots(args: &ScreenshotsArgs, json: bool) -> Result<()> {
+    let roots: Vec<PathBuf> = if args.paths.is_empty() {
+        default_roots()
+    } else {
+        folders(&args.paths)?
+    };
+    let files = find_screenshots(&roots, args.days, now_secs(), &CancelToken::new())?;
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&files)?);
+        return Ok(());
+    }
+    let age = plural(u64::from(args.days), "day", "days");
+    if files.is_empty() {
+        outln!("No screenshots older than {age}.");
+        return Ok(());
+    }
+    print_files(&files, false);
+    outln!();
+    outln!(
+        "{} older than {age}, {}. To remove some: spacerise remove <path>...",
+        plural(files.len() as u64, "screenshot", "screenshots"),
+        format_bytes(files.iter().map(|f| f.size).sum())
+    );
     Ok(())
 }
 

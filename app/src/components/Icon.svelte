@@ -28,6 +28,7 @@
     chevron: "M9 6l6 6-6 6",
     export: "M12 3v12 M7 10l5 5 5-5 M4 20h16",
     question: "M9 9a3 3 0 1 1 4.5 2.6c-.9.5-1.5 1.1-1.5 2.4 M12 17.5h.01 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+    image: "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h.01",
     trend: "M3 17l6-6 4 4 8-8 M15 7h6v6",
     memory: "M6 6h12v12H6z M9 9h6v6H9z M9 2v4 M15 2v4 M9 18v4 M15 18v4 M2 9h4 M2 15h4 M18 9h4 M18 15h4",
   };

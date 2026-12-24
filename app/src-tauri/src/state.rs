@@ -17,6 +17,8 @@ pub struct AppState {
     pub analysis: Mutex<Option<Analysis>>,
     /// The plan shown in the preview, waiting for confirmation.
     pub plan: Mutex<Option<crate::commands::clean::StoredPlan>>,
+    /// The app whose uninstaller was started last, as it was before.
+    pub uninstalling: Mutex<Option<spacerise_core::apps::AppEntry>>,
     /// The long-running operation in progress, if any.
     operation: Arc<Mutex<Option<Operation>>>,
 }

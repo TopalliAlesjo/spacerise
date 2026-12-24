@@ -188,6 +188,73 @@ pub fn analyze(locations: &[PathBuf], cancel: &CancelToken) -> Result<Option<Tra
     Ok(found.then_some(state))
 }
 
+/// Deletes one item of the trash for good, unless it holds something that must stay. The caller
+/// has checked that `location` is an item of the user's trash that came from `original`.
+#[cfg(windows)]
+pub(crate) fn remove_item(
+    location: &std::path::Path,
+    original: &std::path::Path,
+    _look: crate::scan::Fingerprint,
+) -> std::result::Result<(), String> {
+    // The shell goes by the id alone. Listing the whole bin for every item would take minutes.
+    let item = trash::TrashItem {
+        id: location.as_os_str().to_owned(),
+        name: original.file_name().unwrap_or_default().to_owned(),
+        original_parent: original.parent().map(PathBuf::from).unwrap_or_default(),
+        time_deleted: 0,
+    };
+    let size = trash::os_limited::metadata(&item).ok().map(|m| m.size);
+    let contents = recycled_contents(&item, size.map(|s| s.entries().is_some()));
+    if let Some(refusal) = refusal(contents) {
+        return Err(refusal.to_string());
+    }
+    trash::os_limited::purge_all([item]).map_err(|e| bin_error(e).to_string())?;
+    // The shell can give up without saying so.
+    if std::fs::symlink_metadata(location).is_ok() {
+        return Err("the system did not delete it".into());
+    }
+    Ok(())
+}
+
+/// Deletes one item of the trash for good, unless it holds something that must stay. The caller
+/// has checked that `location` is an item of the user's trash, and that it looks like `look`.
+#[cfg(not(windows))]
+pub(crate) fn remove_item(
+    location: &std::path::Path,
+    _original: &std::path::Path,
+    look: crate::scan::Fingerprint,
+) -> std::result::Result<(), String> {
+    // A link goes as a link: what it leads to does not matter.
+    if look.kind != crate::scan::NodeKind::Symlink {
+        let inspection = inspect(location, &CancelToken::new()).map_err(|e| e.to_string())?;
+        if let Some(refusal) = refusal(inspection.contents) {
+            return Err(refusal.to_string());
+        }
+    }
+    remove(location, StopAt::VerifyOnly).map_err(|f| f.cause.to_string())?;
+    forget_info(location);
+    Ok(())
+}
+
+/// Linux keeps a note next to each item, which has no use once the item is gone.
+#[cfg(not(windows))]
+pub(crate) fn forget_info(location: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (Some(files), Some(name)) = (location.parent(), location.file_name()) else {
+        return;
+    };
+    if files.file_name() == Some(std::ffi::OsStr::new("files"))
+        && let Some(trash) = files.parent()
+    {
+        let mut info = name.to_owned();
+        info.push(".trashinfo");
+        // Best effort: a leftover note is ignored by file managers.
+        let _ = std::fs::remove_file(trash.join("info").join(info));
+    }
+}
+
 /// Empties the trash. This is permanent. The shell deletes the items, so each one is checked
 /// right before it goes; something trashed after the list was read stays.
 #[cfg(windows)]

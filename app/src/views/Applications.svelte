@@ -24,7 +24,7 @@
   import { appGone, appsState, cancelApps, loadApps } from "../lib/apps.svelte";
   import { tasks } from "../lib/tasks.svelte";
   import { formatBytes, formatCount, formatDate, shortPath } from "../lib/format";
-  import { notice, openStartupPage, preview, revealLabel, reviewUninstall, showInFileManager, ui } from "../lib/app.svelte";
+  import { notice, openStartupPage, preview, revealLabel, reviewLeftBehind, reviewUninstall, showInFileManager, ui } from "../lib/app.svelte";
 
   const uid = $props.id();
 
@@ -127,13 +127,13 @@
   }
 
   let opening = $state("");
-  let removed = $state("");
+  let removed = $state<{ id: string; name: string; left: { count: number; size: number } | null; cleans: number } | null>(null);
 
   async function start(app: api.AppView) {
     if (opening) return;
     opening = app.id;
     opened = null;
-    removed = "";
+    removed = null;
     notice.error = "";
     try {
       const result = await api.startUninstall(app.id);
@@ -150,8 +150,28 @@
 
   function gone(app: api.AppView) {
     appGone(app.id);
-    removed = app.name;
+    removed = { id: app.id, name: app.name, left: null, cleans: preview.cleans };
     if (opened?.app.id === app.id) opened = null;
+    lookForRest(app);
+  }
+
+  /** Uninstallers often leave the app's data behind: look for it, so that the user need not. */
+  async function lookForRest(app: api.AppView) {
+    // An uninstaller takes its app off the list before it is done with the files.
+    for (const wait of [2000, 6000, 15000]) {
+      await new Promise((done) => setTimeout(done, wait));
+      if (removed?.id !== app.id) return;
+      try {
+        const left = await api.leftBehind(app.id);
+        if (removed?.id !== app.id) return;
+        if (left) {
+          removed.left = left;
+          return;
+        }
+      } catch {
+        return; // Smart Clean finds it later.
+      }
+    }
   }
 
   let checking = false;
@@ -245,10 +265,14 @@
     </p>
 
     {#if removed}
+      {@const left = removed.cleans === preview.cleans ? removed.left : null}
       <p class="note" role="status">
         <Icon name="check" size={14} />
-        <span class="grow">{t("{name} uninstalled", { name: removed })}</span>
-        <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (removed = "")}><Icon name="x" size={14} /></button>
+        <span class="grow">
+          {t("{name} uninstalled", { name: removed.name })}{#if left}. {tn(left.count, "It left {count} folder with its data ({size}).", "It left {count} folders with its data ({size}).", { count: formatCount(left.count), size: formatBytes(left.size) })}{/if}
+        </span>
+        {#if left}<button class="btn small" disabled={preview.loading} onclick={() => removed && reviewLeftBehind(removed.id)}>{t("Review…")}</button>{/if}
+        <button class="btn small ghost" aria-label={t("Dismiss")} onclick={() => (removed = null)}><Icon name="x" size={14} /></button>
       </p>
     {/if}
 

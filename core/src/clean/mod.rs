@@ -7,9 +7,10 @@
 //!    run), moves it to the system trash (default) or deletes it permanently.
 //! 4. Every real clean is appended to the clean log ([`journal`]), and noted item by item while it
 //!    goes on ([`running`]).
-//! 5. What went to the trash can be put back ([`restore`]).
+//! 5. What went to the trash can be put back ([`restore`]) or deleted for good ([`purge`]).
 
 pub mod journal;
+pub mod purge;
 pub mod restore;
 pub mod running;
 pub mod trashed;

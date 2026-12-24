@@ -1008,6 +1008,8 @@ fn a_forged_log_moves_nothing() {
     log_clean(&s, &s.path("work/diary.txt"), trashed);
     let undo = s.run(&["undo", "--yes", "--json"]);
     assert_eq!(undo.code, Some(1));
+    let purge = s.run(&["purge", "--yes", "--json"]);
+    assert_eq!(purge.code, Some(1));
     assert!(s.path("private/diary.txt").exists());
     assert!(!s.path("work/diary.txt").exists());
 }
@@ -1065,6 +1067,34 @@ fn empty_lists_old_empty_folders() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("1 empty folder."), "{text}");
     assert!(old.exists());
+}
+
+#[test]
+fn screenshots_lists_only_old_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("Screenshot old.png");
+    write(&old, 5_000);
+    write(&dir.path().join("Screenshot new.png"), 5_000);
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let file = fs::File::options().write(true).open(&old).unwrap();
+    file.set_modified(long_ago).unwrap();
+    let out = spacerise(&["screenshots", dir.path().to_str().unwrap(), "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value.as_array().unwrap().len(), 1, "{value}");
+    assert!(
+        value[0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("Screenshot old.png")
+    );
+    let out = spacerise(&[
+        "screenshots",
+        dir.path().to_str().unwrap(),
+        "--days",
+        "9000",
+    ]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("No screenshots older than"), "{text}");
 }
 
 /// Uninstalling, always as a dry run or refused: these tests never reach the real trash.

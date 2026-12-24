@@ -1,7 +1,7 @@
 // Smart Clean state: the last analysis and what the user selected.
 import { SvelteSet } from "svelte/reactivity";
 import * as api from "./api";
-import { cancelTask, runTask, whenFree } from "./tasks.svelte";
+import { cancelTask, runTask, whenFree, type Outcome } from "./tasks.svelte";
 
 export type CleanStatus = "idle" | "running" | "done" | "error";
 
@@ -25,7 +25,8 @@ export function runAnalysis() {
   whenFree(analyze);
 }
 
-async function analyze() {
+/** Without asking: for a caller that already did. */
+export async function analyze(): Promise<Outcome> {
   const mine = ++generation;
   cleanState.status = "running";
   cleanState.progress = null;
@@ -36,7 +37,7 @@ async function analyze() {
         if (mine === generation) cleanState.progress = p;
       }),
     );
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     cleanState.analysis = analysis;
     cleanState.selected.clear();
     for (const finding of analysis.findings) {
@@ -45,11 +46,13 @@ async function analyze() {
       }
     }
     cleanState.status = "done";
+    return "done";
   } catch (e) {
-    if (mine !== generation) return;
+    if (mine !== generation) return "cancelled";
     const message = api.errorMessage(e);
     cleanState.status = message === "cancelled" ? (cleanState.analysis ? "done" : "idle") : "error";
     cleanState.error = message === "cancelled" ? "" : message;
+    return message === "cancelled" ? "cancelled" : "failed";
   }
 }
 

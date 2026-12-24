@@ -4,7 +4,7 @@
 mod commands;
 mod state;
 
-use commands::{apps, clean, finders, memory, restore, scan, settings, system, verify};
+use commands::{apps, changes, clean, finders, memory, restore, scan, settings, system, verify};
 
 /// Builds and runs the desktop application.
 pub fn run() {
@@ -37,16 +37,21 @@ pub fn run() {
             clean::execute_clean,
             clean::clean_history,
             restore::restore_clean,
+            restore::purge_clean,
             apps::list_apps,
             apps::preview_uninstall,
             apps::start_uninstall,
             apps::app_installed,
+            apps::left_behind,
+            apps::preview_left_behind,
             finders::large_files,
             finders::old_files,
+            finders::screenshots,
             finders::duplicates,
             finders::file_types,
             verify::inspect_library,
             verify::empty_folders,
+            changes::recent_changes,
             memory::memory_status,
             memory::quit_application,
             memory::stop_application,

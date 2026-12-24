@@ -1,7 +1,8 @@
-//! Undoing a clean.
+//! Undoing a clean, or making it final.
 
 use serde::Serialize;
 use spacerise_core::clean::journal::Journal;
+use spacerise_core::clean::purge::{PurgeReport, purge};
 use spacerise_core::clean::restore::{RestoreReport, RestoreStatus, restore};
 use spacerise_core::safety::SafetyGuard;
 use tauri::State;
@@ -47,4 +48,19 @@ pub async fn restore_clean(state: State<'_, AppState>, id: String) -> CmdResult<
         report,
         scan_outdated,
     })
+}
+
+/// Deletes for good what a past clean moved to the trash, and nothing else in there. The UI asks
+/// the user first.
+#[tauri::command]
+pub async fn purge_clean(state: State<'_, AppState>, id: String) -> CmdResult<PurgeReport> {
+    let changing = state.begin_changes()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _changing = changing;
+        let guard = SafetyGuard::for_current_user()?;
+        purge(&Journal::default_location()?, &id, &guard)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }

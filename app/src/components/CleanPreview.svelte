@@ -3,12 +3,13 @@
   // Mandatory preview before any clean: exact items, sizes, what is skipped and why,
   // and an explicit choice between the trash (default) and permanent deletion.
   import { untrack } from "svelte";
+  import FreeNow from "./FreeNow.svelte";
   import Icon from "./Icon.svelte";
   import RestoreResult from "./RestoreResult.svelte";
   import VerifyList from "./VerifyList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
-  import { notice, openTrash, preview, restores, ui, undoClean } from "../lib/app.svelte";
+  import { notice, openTrash, preview, purges, restores, ui, undoClean } from "../lib/app.svelte";
   import { tasks, whileChanging } from "../lib/tasks.svelte";
 
   let {
@@ -89,9 +90,13 @@
   const trashed = $derived(outcomeTotal("trashed"));
   const deleted = $derived(outcomeTotal("deleted"));
   const restore = $derived(report?.id ? restores[report.id] : undefined);
+  const purge = $derived(report?.id ? purges[report.id] : undefined);
+  /** Being deleted for good, or already gone: nothing is left to put back. */
+  const purged = $derived(!!purge?.running || !!purge?.report);
+  const allFreed = $derived(!!purge?.report?.deleted && purge.report.problems.length === 0);
   /** Offered after a move to the trash, and again for items that could still come back. */
   const canUndo = $derived(
-    !!report?.id && trashed.count > 0 && !restore?.running && (!restore?.report || restore.report.results.some((r) => r.status === "occupied" || r.status === "failed")),
+    !!report?.id && trashed.count > 0 && !purged && !restore?.running && (!restore?.report || restore.report.results.some((r) => r.status === "occupied" || r.status === "failed")),
   );
   const undone = $derived((restore?.report?.restored ?? 0) > 0);
 
@@ -220,6 +225,8 @@
             {t("Nothing was cleaned")}
           {:else if uninstalled && app}
             {t("{name} uninstalled", { name: app.name })}
+          {:else if allFreed && purge?.report}
+            {t("{size} freed", { size: formatBytes(freed + purge.report.bytes) })}
           {:else if trashed.count > 0}
             {t("{size} moved to the Trash", { size: formatBytes(trashed.size) })}
           {:else}
@@ -229,7 +236,13 @@
         {#if restore}<RestoreResult {restore} />{/if}
         {#if trashed.count > 0 && !undone}
           {#if uninstalled}<p>{t("{size} moved to the Trash", { size: formatBytes(trashed.size) })}.</p>{/if}
-          <p>{t("The space is freed when you empty the Trash. Until then you can restore the items.")}</p>
+          {#if allFreed}
+            <p>{t("The space is free now.")}</p>
+          {:else if report.id}
+            <FreeNow id={report.id} count={trashed.count} size={trashed.size} />
+          {:else}
+            <p>{t("The space is freed when you empty the Trash. Until then you can restore the items.")}</p>
+          {/if}
           {#if freed > 0}
             <p>{t("Another {size} was deleted permanently, so that space is already free.", { size: formatBytes(freed) })}</p>
           {/if}
@@ -262,7 +275,7 @@
         {#if canUndo}
           <button class="btn" onclick={undo}><Icon name="undo" size={16} /> {restore ? t("Try again") : t("Undo clean")}</button>
         {/if}
-        {#if report.mode !== "dryRun" && trashed.count > 0}
+        {#if report.mode !== "dryRun" && trashed.count > 0 && (!purged || !!purge?.report?.problems.length)}
           <button class="btn" onclick={openTrash}><Icon name="trash" size={16} /> {t("Open Trash")}</button>
         {/if}
         <button class="btn primary" onclick={() => dialog?.close()}>{t("Close")}</button>

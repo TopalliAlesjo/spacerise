@@ -47,6 +47,18 @@ pub fn find() -> Vec<Leftover> {
     found
 }
 
+/// What an app that was just uninstalled left behind, on Windows, where most uninstallers keep the
+/// user's data. Elsewhere the data of an app is known before it goes. Never deletes anything.
+pub fn of_app(name: &str, publisher: Option<&str>) -> Vec<PathBuf> {
+    #[cfg(windows)]
+    return windows::of_app(name, publisher);
+    #[cfg(not(windows))]
+    {
+        let _ = (name, publisher);
+        Vec::new()
+    }
+}
+
 /// Lower-case letters and digits only: `"Google Chrome"` → `"googlechrome"`.
 pub fn normalize(text: &str) -> String {
     text.chars()
@@ -543,13 +555,128 @@ pub fn windows_leftovers(
     found
 }
 
+/// An app's name without what installers add to it: `"Photo Editor 2.1 (x64 it)"` →
+/// `"Photo Editor"`.
+#[cfg(any(windows, test))]
+fn plain_app_name(name: &str) -> String {
+    let name = name.split(" (").next().unwrap_or(name);
+    let mut words: Vec<&str> = name.split_whitespace().collect();
+    while words.len() > 1 {
+        let last = words[words.len() - 1].to_ascii_lowercase();
+        let number = last.strip_prefix('v').unwrap_or(&last);
+        let version = number.contains('.')
+            && number.starts_with(|c: char| c.is_ascii_digit())
+            && number
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.');
+        let extra = ["version", "x64", "x86", "64-bit", "32-bit", "-"].contains(&last.as_str());
+        if !version && !extra {
+            break;
+        }
+        words.pop();
+    }
+    words.join(" ")
+}
+
+/// A publisher's name without its legal form: `"Contoso, Inc."` → `"Contoso"`.
+#[cfg(any(windows, test))]
+fn plain_publisher(publisher: &str) -> String {
+    const FORMS: &[&str] = &[
+        "ab",
+        "ag",
+        "as",
+        "bv",
+        "co",
+        "corp",
+        "corporation",
+        "gmbh",
+        "inc",
+        "limited",
+        "llc",
+        "ltd",
+        "oy",
+        "sa",
+        "sas",
+        "sl",
+        "spa",
+        "srl",
+    ];
+    let mut words: Vec<&str> = publisher.split_whitespace().collect();
+    while words.len() > 1 && FORMS.contains(&normalize(words[words.len() - 1]).as_str()) {
+        words.pop();
+    }
+    words.join(" ").trim_end_matches([',', ' ']).to_string()
+}
+
+/// Folders of `%APPDATA%` / `%LOCALAPPDATA%` (`roots`) named exactly after an app that was just
+/// uninstalled: `<App>`, or `<Publisher>\<App>`. The user just used it, so age says nothing; the
+/// whole name has to match instead, and nothing installed may have a similar one. A folder with
+/// the publisher's name alone is left out: it can hold the data of other apps.
+#[cfg(any(windows, test))]
+fn windows_app_leftovers(
+    roots: &[PathBuf],
+    app: &str,
+    publisher: Option<&str>,
+    installed: &Installed,
+    path_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let app = plain_app_name(app);
+    let publisher = publisher.map(plain_publisher).unwrap_or_default();
+    let vendor = normalize(&publisher);
+    let full = normalize(&app);
+    // Letters outside ASCII are dropped by `normalize`: such a name would match another one.
+    if !app.is_ascii() {
+        return Vec::new();
+    }
+    // "Mozilla Firefox" by Mozilla keeps its data in `Mozilla\Firefox`.
+    let short = match app.split_at_checked(publisher.len()) {
+        Some((start, rest)) if start.eq_ignore_ascii_case(&publisher) => normalize(rest),
+        _ => full.clone(),
+    };
+    let ours = |name: &str, path: &Path| {
+        let n = normalize(name);
+        name.is_ascii()
+            && n.len() >= 3
+            && !GENERIC.contains(&n.as_str())
+            && !installed.has_name(name)
+            && path.is_dir()
+            && !path_dirs.iter().any(|dir| {
+                let dir = dir.to_string_lossy().to_ascii_lowercase();
+                dir.starts_with(&path.to_string_lossy().to_ascii_lowercase())
+            })
+    };
+    let mut found = Vec::new();
+    for root in roots {
+        for (name, path) in entries(root) {
+            let known = normalize(&name);
+            let system = WINDOWS_SYSTEM_NAMES
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&name));
+            if known == full && !system && ours(&name, &path) {
+                found.push(path);
+            } else if !vendor.is_empty() && known == vendor && vendor != "microsoft" {
+                found.extend(
+                    entries(&path)
+                        .into_iter()
+                        .filter(|(name, path)| {
+                            let n = normalize(name);
+                            (n == full || n == short) && ours(name, path)
+                        })
+                        .map(|(_, path)| path),
+                );
+            }
+        }
+    }
+    found
+}
+
 #[cfg(windows)]
 mod windows {
     use std::path::{Path, PathBuf};
 
     use winreg::{HKCU, HKLM};
 
-    use super::{Installed, Leftover, windows_leftovers};
+    use super::{Installed, Leftover, windows_app_leftovers, windows_leftovers};
 
     const UNINSTALL: &[&str] = &[
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -601,7 +728,8 @@ mod windows {
         }
     }
 
-    pub(super) fn find() -> Vec<Leftover> {
+    /// Where apps keep their data, what is installed, and the folders on `PATH`.
+    fn look_around() -> (Vec<PathBuf>, Installed, Vec<PathBuf>) {
         let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let mut installed = Installed::default();
         add_uninstall_entries(&mut installed);
@@ -640,7 +768,17 @@ mod windows {
             .into_iter()
             .flatten()
             .collect();
+        (roots, installed, path_dirs)
+    }
+
+    pub(super) fn find() -> Vec<Leftover> {
+        let (roots, installed, path_dirs) = look_around();
         windows_leftovers(&roots, &installed, &path_dirs, crate::analyze::now_secs())
+    }
+
+    pub(super) fn of_app(name: &str, publisher: Option<&str>) -> Vec<PathBuf> {
+        let (roots, installed, path_dirs) = look_around();
+        windows_app_leftovers(&roots, name, publisher, &installed, &path_dirs)
     }
 }
 
@@ -832,6 +970,81 @@ mod tests {
         let path_dirs = vec![roaming.join("npm")];
         let found = windows_leftovers(&[roaming], &installed, &path_dirs, now);
         assert_eq!(names(&found), ["OldTool"]);
+    }
+
+    #[test]
+    fn names_from_installers_are_made_plain() {
+        for (name, plain) in [
+            ("Photo Editor 2.1 (x64 it)", "Photo Editor"),
+            ("Tool version v1.0.3", "Tool"),
+            ("Office 365", "Office 365"),
+            ("7-Zip 24.08 (x64)", "7-Zip"),
+            ("3.5", "3.5"),
+        ] {
+            assert_eq!(plain_app_name(name), plain);
+        }
+        assert_eq!(plain_publisher("Contoso, Inc."), "Contoso");
+        assert_eq!(plain_publisher("Spotify AB"), "Spotify");
+        assert_eq!(plain_publisher("AB"), "AB");
+    }
+
+    #[test]
+    fn windows_finds_what_an_app_left_and_nothing_of_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = vec![tmp.path().join("Roaming"), tmp.path().join("Local")];
+        for name in [
+            "Roaming/Photo Editor",
+            "Roaming/Photo Editor Pro",
+            "Roaming/Contoso/PhotoEditor",
+            "Roaming/Contoso/Mail",
+            "Local/photo-editor",
+            "Roaming/Mozilla/Firefox",
+            "Roaming/Mozilla/Thunderbird",
+            "Roaming/Microsoft/Teams",
+            "Roaming/Google",
+            "Local/Acme",
+        ] {
+            dir(&tmp.path().join(name));
+        }
+        let look = |app: &str, publisher: Option<&str>, installed: &[&str], path: &[PathBuf]| {
+            let mut all = Installed::default();
+            installed.iter().for_each(|name| all.add_name(name));
+            let found = windows_app_leftovers(&roots, app, publisher, &all, path);
+            let mut found: Vec<String> = found
+                .iter()
+                .map(|p| {
+                    let path = p.strip_prefix(tmp.path()).unwrap();
+                    path.to_string_lossy().replace('\\', "/")
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let editor = "Photo Editor 2.1 (x64)";
+        let contoso = Some("Contoso, Inc.");
+        assert_eq!(
+            look(editor, contoso, &[], &[]),
+            [
+                "Local/photo-editor",
+                "Roaming/Contoso/PhotoEditor",
+                "Roaming/Photo Editor"
+            ]
+        );
+        // Another app with a similar name is still there.
+        assert!(look(editor, contoso, &["Photo Editor Pro"], &[]).is_empty());
+        // Command-line tools live there.
+        let on_path = [roots[1].join("photo-editor/bin")];
+        assert!(!look(editor, None, &[], &on_path).contains(&"Local/photo-editor".into()));
+        // The publisher's folder keeps its other apps, and is never taken whole.
+        assert_eq!(
+            look("Mozilla Firefox (x64 it)", Some("Mozilla"), &[], &[]),
+            ["Roaming/Mozilla/Firefox"]
+        );
+        assert!(look("Microsoft Teams", Some("Microsoft Corporation"), &[], &[]).is_empty());
+        assert!(look("Google", Some("Google LLC"), &[], &[]).is_empty());
+        assert!(look("Acme Writer", Some("Acme"), &[], &[]).is_empty());
+        assert!(look("App", None, &[], &[]).is_empty());
+        assert!(look("Фото Photo Editor", None, &[], &[]).is_empty());
     }
 
     #[test]

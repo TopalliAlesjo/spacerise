@@ -676,3 +676,42 @@ so. The program starts through `ShellExecuteEx`, the only way to let Windows ask
 one `unsafe` call in the project.
 
 An app installed inside another one's folder, such as a game in its launcher's, is no longer counted in both.
+
+## D67 — One check, and what changed
+
+The check on the Overview runs the searches that already exist, in turn, because the engine does one long
+task at a time. It has no search of its own, so each page shows the same results as if the user had started
+it there. It stops when a step is cancelled, also by something else the user started. Duplicates are only
+looked for in Downloads: comparing the whole home folder takes minutes, and the Duplicates page still does it.
+
+What changed is found by comparing lists, not by watching: a service that always runs is what users want a
+cleaner to remove. The price is that the time of a change is when it was noticed, and the page says so.
+Three cases would report things that did not happen, so they are left out: a whole source of the system's
+list that suddenly has no entries (it did not answer), an app that comes back under a new id with the same
+name (an update), and a size that is measured for the first time (not growth).
+
+Screenshots are recognised by name or by the folder systems put them in, so they are never selected for
+the user.
+
+## D68 — Freeing the space of a clean
+
+Moving to the trash frees nothing, so a clean used to end with a step by hand: open the trash and empty it,
+together with whatever else was in there. "Free now" deletes only what that clean moved. It trusts the clean
+log no more than an undo does: same place, same file, same origin, or the item stays. A folder with a DLL in it
+stays whole, as when the trash is emptied.
+
+It asks with a plain question instead of the typed word: the items were reviewed before the clean, and the
+question names how many go and that they cannot come back. The focus starts on Cancel.
+
+## D69 — What an uninstalled app left on Windows
+
+Uninstallers often leave the user's data. The leftovers rule only offers folders unused for 180 days, which is
+right for a guess about any folder and useless for an app the user removed a minute ago. Here the app is known, so
+the folder needs its whole name instead (`<App>`, or `<App>` in the publisher's folder), and nothing installed may
+have a similar one. The publisher's own folder is never offered, nor anything of Microsoft. The interface only
+sends the app's id; the engine kept the rest from before the uninstall. The folders go through the usual review.
+
+## D70 — Checking when Spacerise opens
+
+Off by default, since a check reads the whole home folder and macOS may ask for permissions. It never stops
+another task, and does not repeat within 12 hours. Nothing runs while Spacerise is closed.

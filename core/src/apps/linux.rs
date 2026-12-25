@@ -561,6 +561,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the paths start with `/`")]
     fn every_flatpak_installation_is_known_or_the_list_is_not_complete() {
         let tmp = tempfile::tempdir().unwrap();
         let t = tmp.path();

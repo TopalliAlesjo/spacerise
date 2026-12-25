@@ -267,12 +267,12 @@ fn moved_folder() -> Stop {
 /// extension when the trash already holds the name. Only names in plain ASCII are compared,
 /// since the system may spell accents in another way; no sensitive name has any.
 fn name_fits(location: &Path, name: &OsStr) -> bool {
-    let (Some(now), Some(name)) = (location.file_name(), name.to_str()) else {
+    let Some(now) = location.file_name() else {
         return false;
     };
-    if !name.is_ascii() {
+    let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
         return true;
-    }
+    };
     let now = now.to_string_lossy();
     // Where the extension begins is the system's choice (`a.tar.gz`).
     let ends = name.match_indices('.').map(|(dot, _)| dot);
@@ -737,6 +737,9 @@ pub(super) mod tests {
 
     #[test]
     fn names_given_by_the_trash_are_recognised() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = OsStr::from_bytes(b"caf\xe9.txt");
+        assert!(name_fits(&Path::new("/t").join(odd), odd));
         let fits = |now: &str, name: &str| name_fits(&Path::new("/t").join(now), name.as_ref());
         assert!(fits("a.txt", "a.txt"));
         assert!(fits("a 10.20.30.txt", "a.txt"));

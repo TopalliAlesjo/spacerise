@@ -114,7 +114,8 @@ fn only_one_clean_is_deleted_from_the_real_trash() {
         (1, 0),
         "{report:?}"
     );
-    assert!(fs::symlink_metadata(&purged).is_err() && !note(&purged).exists());
+    assert!(fs::symlink_metadata(&purged).is_err());
+    assert!(!note(&purged).exists());
     assert!(restore(&journal, &first, &guard).is_ok_and(|r| r.restored == 0));
     assert!(!gone.exists());
 

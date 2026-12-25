@@ -79,6 +79,7 @@ All notable changes are listed here. The format follows
   too.
 - The details of a system DLL no longer say that no program uses it.
 - A CSV export always holds the folder it was asked for, also when another scan ends meanwhile.
+- Windows: “Free now” and emptying the recycle bin leave no notes of deleted items behind.
 - The space map can remove a link whose name ends in `.dll`: only the link goes.
 
 ## [0.6.0]

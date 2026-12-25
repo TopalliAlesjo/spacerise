@@ -297,7 +297,21 @@ pub(crate) fn remove_item(
     if std::fs::symlink_metadata(location).is_ok() {
         return Err("the system did not delete it".into());
     }
+    forget_note(location);
     Ok(())
+}
+
+/// Windows keeps a note next to each item (`$I...` for `$R...`). The shell can leave it there when
+/// it deletes the item by its path.
+#[cfg(windows)]
+fn forget_note(location: &Path) {
+    let name = location.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(rest) = name.strip_prefix("$R")
+        && std::fs::symlink_metadata(location).is_err()
+    {
+        // Best effort: a note without its item is not shown in the recycle bin.
+        let _ = std::fs::remove_file(location.with_file_name(format!("$I{rest}")));
+    }
 }
 
 /// Deletes one item of the trash for good, unless it holds something that must stay. The caller
@@ -361,10 +375,12 @@ pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
                 removed,
             });
         }
+        let location = PathBuf::from(&item.id);
         trash::os_limited::purge_all([item]).map_err(|e| Failure {
             cause: Cause::Failed(bin_error(e).to_string()),
             removed,
         })?;
+        forget_note(&location);
     }
     Ok(())
 }

@@ -604,8 +604,8 @@ mod tests {
         let other = w.file("other");
         w.clean_until(&w.plan(&[file.clone(), other]), 2);
         let id = w.records()[0].id().to_string();
-        restore_unlisted(&w.journal(), &id, &w.guard).unwrap();
-        assert!(file.exists());
+        let undone = restore_unlisted(&w.journal(), &id, &w.guard).unwrap();
+        assert!(file.exists(), "{undone:?}");
         let (plan, cancel) = (w.plan(std::slice::from_ref(&file)), CancelToken::new());
         let journal = Ok(w.journal());
         let (report, logged) =

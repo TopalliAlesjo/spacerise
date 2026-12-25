@@ -39,6 +39,7 @@ pub struct Snapshot {
     /// File format version.
     pub format: u32,
     /// Scanned folder.
+    #[serde(with = "crate::path_serde")]
     pub root: PathBuf,
     /// When the scan finished (Unix seconds).
     pub taken_at: i64,
@@ -112,6 +113,7 @@ impl Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     /// Full path of the folder.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Size at the earlier scan (0 if it was under [`Changes::threshold`] or did not exist).
     pub before: u64,
@@ -342,6 +344,26 @@ pub fn record_scan(tree: &ScanTree, now: i64) -> Option<Changes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_whose_name_is_not_unicode_has_a_history_too() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::at(dir.path());
+        let snapshot = Snapshot {
+            format: FORMAT,
+            root: Path::new(std::ffi::OsStr::from_bytes(b"/caf\xe9")).to_path_buf(),
+            taken_at: 5,
+            size: 1,
+            files: 1,
+            threshold: 1,
+            unreadable: 0,
+            folders: BTreeMap::new(),
+        };
+        store.record(&snapshot).unwrap();
+        assert_eq!(store.load(&snapshot.root), [snapshot]);
+    }
 
     const MB: u64 = 1 << 20;
 

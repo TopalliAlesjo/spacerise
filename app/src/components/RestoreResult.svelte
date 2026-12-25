@@ -7,7 +7,8 @@
   import { ui } from "../lib/app.svelte";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
 
-  let { restore }: { restore: Restore } = $props();
+  /** `quiet`: the page tells screen readers itself, apart from errors. */
+  let { restore, quiet = false }: { restore: Restore; quiet?: boolean } = $props();
 
   const problems = $derived(restore.report?.results.filter((r) => r.status !== "restored") ?? []);
   const missing = $derived(problems.filter((r) => r.status === "missing").length);
@@ -22,11 +23,11 @@
   };
 </script>
 
-<div class="result" role="status">
+<div class="result" role={quiet ? undefined : "status"}>
   {#if restore.running}
     <p class="muted">{t("Putting the items back…")}</p>
   {:else if restore.error}
-    <p class="error"><Icon name="alert" size={14} /> <span>{t("Could not undo: {error}", { error: tb(restore.error) })}</span></p>
+    <p class="error" role={quiet ? "alert" : undefined}><Icon name="alert" size={14} /> <span>{t("Could not undo: {error}", { error: tb(restore.error) })}</span></p>
   {:else if restore.report}
     {@const report = restore.report}
     {#if report.restored > 0}

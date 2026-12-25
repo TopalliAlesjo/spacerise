@@ -301,6 +301,7 @@ const MARKER_EXTENSIONS: &[&str] = &[
 #[serde(rename_all = "camelCase")]
 pub struct EmptyFolder {
     /// The outermost empty folder.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Empty folders inside it, at any depth.
     pub folders: u64,
@@ -313,6 +314,7 @@ pub struct EmptyFolder {
 #[serde(rename_all = "camelCase")]
 pub struct EmptyFolders {
     /// Folder that was searched.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub root: PathBuf,
     /// Empty folders, by path.
     pub folders: Vec<EmptyFolder>,
@@ -579,6 +581,31 @@ impl Search<'_> {
         });
         settled && !user_folder && self.options.guard.precheck(dir, Origin::User).is_ok()
     }
+}
+
+/// Whether a folder that was found empty still holds nothing but empty folders.
+pub(crate) fn is_still_empty(dir: &Path) -> bool {
+    fn holds_nothing(dir: &Path, depth: usize) -> bool {
+        let folder = std::fs::symlink_metadata(dir).is_ok_and(|md| md.is_dir());
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        let Ok(entries) = entries.collect::<std::io::Result<Vec<_>>>() else {
+            return false;
+        };
+        let names: Vec<OsString> = entries.iter().map(|e| e.file_name()).collect();
+        folder
+            && depth <= MAX_DEPTH
+            && !is_marked(&names)
+            && entries.iter().zip(&names).all(|(entry, name)| {
+                let path = entry.path();
+                std::fs::symlink_metadata(&path).is_ok_and(|md| {
+                    is_junk(name, &md)
+                        || (md.is_dir() && !is_kept_name(name) && holds_nothing(&path, depth + 1))
+                })
+            })
+    }
+    holds_nothing(dir, 0)
 }
 
 /// Whether Windows hides a folder. Elsewhere hidden folders are told by their name.

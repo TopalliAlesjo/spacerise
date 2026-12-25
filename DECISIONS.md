@@ -58,8 +58,8 @@ these are the Tauri v2 requirements.
 
 ## D9 — Repository
 
-The project lives in the private repository `TopalliAlesjo/spacerise`. Package-manager
-instructions stay in `packaging/README.md` for when it becomes public.
+The project lives in the public repository `TopalliAlesjo/spacerise`. How to publish the
+package-manager manifests is in `packaging/README.md`.
 
 ## D10 — What sizes mean
 
@@ -159,6 +159,9 @@ one landed and can put it back itself (D55). Permanent deletion needs both the `
 need the same confirmation. On macOS, emptying the trash removes the contents of `~/.Trash`
 (Full Disk Access needed); trashes on other volumes are not touched.
 
+On Linux a link is refused when its disk has no usable trash of its own: the `trash` crate would
+copy what it leads to, and with a folder it never ends.
+
 ## D23 — The safety guard and the `Approved` type
 
 Every deletion goes through `SafetyGuard::approve`, which returns an `Approved` value that
@@ -204,7 +207,11 @@ Size first, then a BLAKE3 hash of the first and last 16 kB, then a full BLAKE3 h
 most files are never opened. Files are read in chunks instead of memory-mapped: a file
 truncated while being read then fails cleanly instead of crashing. Hard links to the same
 file and cloud-only files are never reported. Files under 1 MB are skipped by default. The
-oldest copy is suggested to keep, and the app never lets every copy of a group be selected.
+oldest copy is suggested to keep, and the app never lets every copy of a group be selected; D71 is
+how the engine makes sure that one stays.
+
+The trash is left out, also that of other disks and of iCloud Drive, unless it is what the user chose
+to search.
 
 ## D29 — Old files
 
@@ -222,16 +229,23 @@ Settings). Spacerise never asks for administrator rights on any OS.
 ## D31 — Releases are drafts; manifests are attached, not pushed
 
 A `v*` tag builds every package and attaches it, with rendered Homebrew/winget/Scoop
-manifests and checksums, to a **draft** release. A person reviews and publishes it, then
-copies the manifests to the tap, bucket and winget-pkgs. The workflow needs no tokens for
+manifests and checksums, to a **draft** release. A final job publishes it only when CI passed on
+that commit, every build succeeded and the macOS signatures are complete. A person then copies the manifests to the tap, bucket and winget-pkgs. The workflow needs no tokens for
 other repositories, which keeps the release pipeline simple and safe.
+
+Only one run per tag works at a time, and it stops when the tag is deleted or moved to another
+commit, so a release holds only what was built from its tag. A draft left by an earlier run is
+replaced; a published release never is.
 
 ## D32 — Code signing is optional
 
 Signing needs a paid Apple Developer account and a Windows certificate. The workflow signs
-and notarizes on macOS when the `APPLE_*` secrets exist and otherwise builds unsigned apps;
-the README explains the first-launch warning. Because `homebrew/cask` does not take unsigned
-apps, the cask lives in a project tap. Scoop ships the CLI only (Scoop favours portable
+and notarizes on macOS when the `APPLE_*` secrets exist. Otherwise the app gets an ad-hoc
+signature (`signingIdentity: "-"`): with only the one the linker puts on the executable, macOS calls a
+downloaded app damaged, as happened up to 0.6.0. `scripts/check-macos-app.sh` checks this in CI and
+before a release is published. The README explains the first launch. Signing turns on the hardened runtime,
+so the app declares that it sends Apple Events, which it uses to ask an app to quit. Because `homebrew/cask`
+does not take apps that are not notarized, the cask lives in a project tap. Scoop ships the CLI only (Scoop favours portable
 command-line tools); the app is available on Windows through winget.
 
 ## D33 — Stable download names
@@ -277,6 +291,11 @@ data. System processes, other users' processes, background processes (macOS), Sp
 the programs that started it are never offered. Each request is checked again against the
 live process list before anything is sent.
 
+An open app cannot be uninstalled. Instead of sending the user away, Spacerise offers to ask it to
+quit, with this same request, once and never forced. It waits up to 20 seconds after the app
+answers, then reads the list again: only the engine decides that the app can go. Quitting works by
+name, so nothing is offered when two installed copies share one. Closing the question ends the wait.
+
 ## D39 — Protected folders chosen by the user
 
 Users can protect folders in Settings (or `spacerise protect add`). The guard refuses them,
@@ -291,13 +310,16 @@ written path, where its links lead now, and, after a `..`, both the folder above
 and the one above the link's target, even if that target is missing. Working out a path may only
 ever add protection. Removing an entry matches the same text first, then other ways to write it.
 
-## D40 — CI and releases on a private repository
+Every change to the settings goes through `Settings::update`, which holds a lock on
+`settings.json.lock` while it loads, changes and saves. The lock is a separate file, never deleted,
+because each save replaces the settings file. On disks without locks changes still work, but are not
+protected from each other.
 
-Private repositories pay for Actions minutes, and macOS minutes count ten times. CI therefore
-runs on pushes to `main` and on pull requests only (not on every branch push), and the release
-matrix uses only standard runners: the free arm64 Linux runner is for public repositories, so the
-Linux arm64 CLI is not built. A `v*` tag builds everything into a draft release; a final job
-publishes it only when every build succeeded, so a half-built release is never visible.
+## D40 — CI and releases
+
+CI runs on pushes to `main` and on pull requests only (not on every branch push), and a release waits
+for its result instead of running it again. The Linux arm64 CLI is not built. A `v*` tag builds everything into a draft release; a final job
+publishes it only when CI and every build succeeded, so a half-built release is never visible.
 macOS runners are often scarce (GitHub cancels a job that waits too long for one), so each
 workflow asks for as few as possible: both macOS apps are built in one job, and both macOS
 command-line builds in another. A cancelled job can be rerun from the Actions page; the release
@@ -333,6 +355,10 @@ arguments that name something, the same arguments. Store apps match by package f
 systemd reports the pids of its own services. A program that only has the same name is `uncertain`:
 "Stop now" explains it and stops nothing, because ending the wrong process can lose work.
 
+Turning a launch agent off also unloads it when it is not running, because launchd would start it
+again at its next interval or file change. Autostart entries are replaced, never written through: an
+entry may be a link to a file that something else owns.
+
 ## D43 — What changed since the last scan
 
 After each scan Spacerise keeps the paths and sizes of the larger folders (at least 1 MB and at
@@ -345,6 +371,9 @@ are kept per folder and the 40 most recently scanned folders are remembered. A s
 means "below the threshold", so the UI says "under 1 MB" rather than "new" or "gone". When the two
 scans could read very different numbers of items (Full Disk Access granted in between), the panel
 says so. The history can be turned off and deleted in Settings (`--no-history` in the CLI).
+
+If the settings cannot be read, no history is kept, because the user may have turned it off. Without
+a settings file the default applies: on.
 
 ## D44 — Installers in Downloads
 
@@ -378,6 +407,10 @@ by helpers that have no app). The folders `Google` and `JetBrains` are never lef
 the local history and scratch files of IDEs. Leftovers are deduplicated last: a folder another rule explains is
 offered by that rule. They go to the trash and through the safety guard like every rule item.
 
+Leftovers need a complete list of what is installed. If Spotlight does not answer, nothing is judged
+by bundle id. If a custom Flatpak installation cannot be read or its disk is missing, no Flatpak
+data is offered.
+
 ## D47 — Languages
 
 The interface is in English and Italian. English texts are the keys (`t("Scan disk")`), so the
@@ -407,6 +440,9 @@ folders are searched through their `$R...` folder. If a deleted folder cannot be
 not emptied. The personal libraries, repositories and cloud files a user put in the trash do not
 block it. Docker data and iOS simulators cannot be inspected from outside, so their actions are
 unchanged; they stay permanent, never pre-selected and confirmed separately.
+
+On Linux the trash may rename a file, so the name in its `.trashinfo` counts as well as the one in
+the trash. Without a readable note, a number at the end is ignored.
 
 ## D49 — Looking inside folders
 
@@ -479,6 +515,11 @@ file name could otherwise rewrite the preview; `--json` keeps the real names.
 `toVerify` in `--json` lists DLLs and what holds them (D48). For `duplicates`, `wasted` counts every
 extra copy and `removable` only those Spacerise would remove.
 
+A category that could not be checked is always reported. It is a failure only when the user named
+categories and nothing was selected: Docker not running must not make a general clean fail. Values
+that cannot be understood exit with 2; a category or path that does not exist exits with 1. Once an
+uninstaller has started, a closed output is no longer an error.
+
 ## D54 — Counting what was left out
 
 An analysis has no finding for a rule whose matches were all too recent or protected, so the app
@@ -520,6 +561,9 @@ be undone, with the same checks as the log. The log's own format did not change,
 before; it does not show interrupted cleans. An item that was moved just before the cut, without its
 second line, is looked for only in the user's trash and put back only if it is certainly the same.
 On disks without file locks a clean that is still running may show as interrupted.
+
+The record of a running clean is deleted only after the log is on the disk. If both exist, the log
+line counts.
 
 ## D56 — Free-space trend
 
@@ -592,6 +636,9 @@ the app. App data can outlive its app, so a folder in `AppData` gives a name but
 import table names the file. An empty list proves nothing: programs also load libraries while
 running, and .NET programs do not list theirs there. It is not computed for Windows' own files.
 
+`usedByChecked` says whether programs were looked for, so that an empty `usedBy` is not taken for
+"none uses it" when nobody looked.
+
 ## D60 — Empty folders
 
 They free nothing, so no risk is worth taking. Besides what the guard refuses, the search does not
@@ -650,6 +697,9 @@ Scans and searches replace one another, but a clean or an undo that is running i
 another command. The new one is refused with a message, before it changes anything: a refused clean
 keeps its preview. The check is in the engine side of the app, so it does not depend on the interface.
 
+An undo would also end a scan, so it asks the same question as a new search. "Free now" already has
+a question of its own, so there the warning is a line in it.
+
 ## D65 — A page fails alone
 
 Two rows with the same key stop Svelte while it draws, and the page before stays on screen under a sidebar
@@ -703,6 +753,9 @@ stays whole, as when the trash is emptied.
 It asks with a plain question instead of the typed word: the items were reviewed before the clean, and the
 question names how many go and that they cannot come back. The focus starts on Cancel.
 
+Deleting for good needs the same file number. Only APFS is known never to reuse numbers, so on any
+other disk kind, size and date must match too.
+
 ## D69 — What an uninstalled app left on Windows
 
 Uninstallers often leave the user's data. The leftovers rule only offers folders unused for 180 days, which is
@@ -715,3 +768,29 @@ sends the app's id; the engine kept the rest from before the uninstall. The fold
 
 Off by default, since a check reads the whole home folder and macOS may ask for permissions. It never stops
 another task, and does not repeat within 12 hours. Nothing runs while Spacerise is closed.
+
+## D71 — What a search found is checked again
+
+The preview only knows how an item looks at that moment, not what happened since the search. So the
+engine keeps the results of each search, and the interface only says which paths are selected. A
+copy goes only while another copy that is not selected and not in the trash is a different file and
+has the same size and exact date as when it was read. Right before removal the two are compared byte
+by byte, because a file can change and keep its size and date. This reads both files once more,
+which is slow for very large files on hard disks, but the last copy of a file cannot be replaced.
+
+An empty folder must still be empty. Force does not override any of this: searching again does. A
+large or old file that changed is skipped but can be forced (D41). The command line only gets paths
+typed by the user, so it has no search to compare with.
+
+## D72 — A stopped search never replaces the results on screen
+
+A scan, an analysis or a search that can be stopped keeps its results under the same lock that stops
+it. Analyses and scans have a number: a review of another analysis is refused, and after a stopped
+scan the interface shows the scan the engine really has.
+
+## D73 — Paths that are not valid Unicode
+
+A file name need not be valid Unicode, but JSON must be. So whatever Spacerise writes as JSON (the clean
+log, settings, `--json`, answers to the interface) keeps such a path as it is, with a NUL and hex
+digits for what is not valid. No path can contain a NUL, ordinary paths look the same as before, and old
+files still load. The interface sends a path back exactly as it got it.

@@ -106,6 +106,7 @@ pub struct ScanProgress {
     /// Milliseconds since the scan started.
     pub elapsed_ms: u64,
     /// A folder read recently (sampled, for display only).
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub current: Option<PathBuf>,
 }
 
@@ -128,6 +129,7 @@ pub enum IssueKind {
 #[serde(rename_all = "camelCase")]
 pub struct ScanIssue {
     /// Path involved, when known.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: Option<PathBuf>,
     /// Category.
     pub kind: IssueKind,
@@ -612,13 +614,18 @@ pub struct Fingerprint {
 /// Reads the [`Fingerprint`] of a path without following symlinks.
 pub fn fingerprint(path: &Path) -> Result<Fingerprint> {
     let md = std::fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+    Ok(fingerprint_of(&md))
+}
+
+/// The [`Fingerprint`] in metadata already read, which must be of the path itself.
+pub(crate) fn fingerprint_of(md: &std::fs::Metadata) -> Fingerprint {
     let kind = kind_of(Some(md.file_type()));
-    let info = meta_info(&md);
-    Ok(Fingerprint {
+    let info = meta_info(md);
+    Fingerprint {
         kind,
         mtime: info.mtime,
         len: (kind != NodeKind::Dir).then_some(info.apparent),
-    })
+    }
 }
 
 /// Size summary of one path.

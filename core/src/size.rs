@@ -14,7 +14,8 @@ pub fn format_bytes(bytes: u64) -> String {
     }
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
+    // From 999.5 on, rounding would show "1000".
+    while value >= 999.5 && unit < UNITS.len() - 1 {
         value /= 1000.0;
         unit += 1;
     }
@@ -61,6 +62,13 @@ pub fn parse_size(input: &str) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_never_shows_a_thousand() {
+        assert_eq!(format_bytes(999_499), "999 kB");
+        assert_eq!(format_bytes(999_500), "1.0 MB");
+        assert_eq!(format_bytes(999_950_000), "1.0 GB");
+    }
 
     #[test]
     fn formats_small_and_large_values() {

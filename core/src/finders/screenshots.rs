@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{FoundFile, types};
 use crate::Result;
-use crate::scan::{CancelToken, platform};
+use crate::scan::{CancelToken, fingerprint_of, platform};
 
 /// How systems and common tools begin the names of screenshots, in lower case.
 const NAMES: &[&str] = &[
@@ -95,6 +95,7 @@ fn look(
             mtime: info.mtime,
             last_used: info.mtime,
             file_type,
+            seen: fingerprint_of(&md),
         });
     }
     Ok(())

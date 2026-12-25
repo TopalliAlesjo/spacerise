@@ -417,7 +417,7 @@ fn find(id: &str) -> Result<StartupItem> {
 }
 
 /// Turns an item's automatic start on or off. With `stop_now`, a disabled item is also
-/// stopped if it is running.
+/// stopped if it is running, and a loaded launch agent is unloaded even if it is not.
 pub fn set_enabled(id: &str, enabled: bool, stop_now: bool) -> Result<StartupItem> {
     let item = find(id)?;
     if !item.can_change {
@@ -428,7 +428,7 @@ pub fn set_enabled(id: &str, enabled: bool, stop_now: bool) -> Result<StartupIte
         )));
     }
     #[cfg(target_os = "macos")]
-    macos::set_enabled(&item, enabled)?;
+    macos::set_enabled(&item, enabled, stop_now)?;
     #[cfg(windows)]
     windows::set_enabled(&item, enabled)?;
     #[cfg(target_os = "linux")]
@@ -622,7 +622,8 @@ pub(crate) fn parse_desktop_entry(text: &str) -> DesktopEntry {
     entry
 }
 
-/// Returns `text` with `Hidden=<hidden>` set in its `[Desktop Entry]` group.
+/// Returns `text` with `Hidden=<hidden>` set in its `[Desktop Entry]` group. An entry that is
+/// shown again must not stay off for GNOME either.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn set_desktop_hidden(text: &str, hidden: bool) -> String {
     let value = if hidden { "true" } else { "false" };
@@ -640,16 +641,16 @@ pub(crate) fn set_desktop_hidden(text: &str, hidden: bool) -> String {
             out.push(line.to_string());
             continue;
         }
-        if in_group
-            && trimmed
-                .split_once('=')
-                .is_some_and(|(k, _)| k.trim() == "Hidden")
-        {
-            out.push(format!("Hidden={value}"));
-            done = true;
-            continue;
+        match trimmed.split_once('=').map(|(k, _)| k.trim()) {
+            Some("Hidden") if in_group => {
+                out.push(format!("Hidden={value}"));
+                done = true;
+            }
+            Some(key @ "X-GNOME-Autostart-enabled") if in_group && !hidden => {
+                out.push(format!("{key}=true"));
+            }
+            _ => out.push(line.to_string()),
         }
-        out.push(line.to_string());
     }
     if !done {
         if !text.contains("[Desktop Entry]") {
@@ -801,8 +802,10 @@ mod tests {
                 .spawn()
                 .unwrap()
         };
-        let (mut mine, mut other) = (run("61.25"), run("62.25"));
-        let mut entry = item("/bin/sleep 61.25");
+        // The number of this process keeps apart two test runs at the same time.
+        let unique = std::process::id();
+        let (mut mine, mut other) = (run(&format!("61.{unique}")), run(&format!("62.{unique}")));
+        let mut entry = item(&format!("/bin/sleep 61.{unique}"));
         // A process may need a moment to become the new program.
         for _ in 0..50 {
             entry.running = false;
@@ -850,6 +853,18 @@ X-GNOME-Autostart-enabled=false
             )
             .gnome_enabled
         );
+    }
+
+    #[test]
+    fn enabling_also_turns_the_gnome_switch_on() {
+        let text = "[Desktop Entry]\nX-GNOME-Autostart-enabled=false\n\n[Other]\nX-GNOME-Autostart-enabled=false\n";
+        let shown = set_desktop_hidden(text, false);
+        let entry = parse_desktop_entry(&shown);
+        assert!(entry.gnome_enabled && !entry.hidden, "{shown}");
+        assert!(shown.ends_with("[Other]\nX-GNOME-Autostart-enabled=false\n"));
+        // Turning it off leaves the key alone, and it is never added.
+        assert!(!parse_desktop_entry(&set_desktop_hidden(text, true)).gnome_enabled);
+        assert!(!set_desktop_hidden("[Desktop Entry]\nName=A\n", false).contains("GNOME"));
     }
 
     #[test]

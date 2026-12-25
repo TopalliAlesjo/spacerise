@@ -13,8 +13,10 @@ use spacerise_core::apps::{
 use spacerise_core::safety::SafetyGuard;
 use spacerise_core::scan::CancelToken;
 
-use super::clean::{SafetyArgs, expect_preview, run_prepared};
-use crate::output::{StatusLine, date_time, format_bytes, middle_ellipsis, plural, safe};
+use super::clean::{Problems, SafetyArgs, expect_preview, run_prepared};
+use crate::output::{
+    StatusLine, date_time, format_bytes, middle_ellipsis, on_closed_output, plural, safe,
+};
 
 #[derive(Debug, Args)]
 pub struct UninstallArgs {
@@ -103,7 +105,8 @@ pub fn run_uninstall(args: &UninstallArgs, json: bool) -> Result<ExitCode> {
     let apps = find_apps(&guard)?;
     let app = choose(&apps, &args.app)?;
     if matches!(app.removal, Removal::Uninstaller | Removal::Store) {
-        return hand_over(app, args, &guard, json);
+        let start = || Ok(start_uninstall(&app.id, &guard)?.0);
+        return hand_over(app, args, start, json);
     }
     if !cfg!(target_os = "macos") {
         bail!("{}", advice(app));
@@ -123,14 +126,22 @@ pub fn run_uninstall(args: &UninstallArgs, json: bool) -> Result<ExitCode> {
         }
         outln!();
     }
-    run_prepared(plan, &guard, &[], Vec::new(), true, &safety, json)
+    run_prepared(
+        plan,
+        &guard,
+        &Problems::default(),
+        Vec::new(),
+        true,
+        &safety,
+        json,
+    )
 }
 
-/// Windows: the app's own uninstaller, or Windows itself, removes it.
+/// Windows: the app's own uninstaller, or Windows itself, removes it. `start` starts that.
 fn hand_over(
     app: &AppEntry,
     args: &UninstallArgs,
-    guard: &SafetyGuard,
+    start: impl FnOnce() -> Result<UninstallStart>,
     json: bool,
 ) -> Result<ExitCode> {
     let name = safe(&app.name);
@@ -170,7 +181,9 @@ fn hand_over(
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let (result, _) = start_uninstall(&app.id, guard)?;
+    let result = start()?;
+    // It has started: from here a closed output only hides the result.
+    on_closed_output(0);
     if json {
         outln!("{}", serde_json::json!({ "app": app, "result": result }));
     } else {
@@ -276,6 +289,29 @@ mod tests {
             data_reason: None,
             startup_items: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_closed_output_after_the_uninstaller_started_is_no_failure() {
+        use crate::output::closed_exit;
+        let args = UninstallArgs {
+            app: "x".into(),
+            keep_data: false,
+            dry_run: false,
+            yes: true,
+            list_files: false,
+        };
+        let mut app = app("x", "X");
+        app.removal = Removal::Uninstaller;
+        on_closed_output(1);
+        assert!(hand_over(&app, &args, || bail!("no"), true).is_err());
+        assert_eq!(closed_exit(), 1, "nothing was started");
+        let start = || {
+            assert_eq!(closed_exit(), 1, "the preview still has to be seen");
+            Ok(UninstallStart::Started)
+        };
+        assert!(hand_over(&app, &args, start, true).is_ok());
+        assert_eq!(closed_exit(), 0);
     }
 
     #[test]

@@ -13,7 +13,8 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
+  // From 999.5 on, rounding would show "1000".
+  while (value >= 999.5 && unit < UNITS.length - 1) {
     value /= 1000;
     unit += 1;
   }
@@ -25,7 +26,8 @@ export function formatSignedBytes(delta: number): string {
   return `${delta < 0 ? "−" : "+"}${formatBytes(Math.abs(delta))}`;
 }
 
-/** How long ago a Unix time was: "3 hours ago", "5 days ago", or the date when older. */
+/** How long ago a Unix time was: "3 hours ago", "5 days ago", or the bare date when older. It has no
+ *  preposition, so it belongs after a colon or in brackets, never after "since". */
 export function formatAgo(secs: number, now = Date.now() / 1000): string {
   const s = Math.max(0, now - secs);
   if (s < 3600) return t("less than an hour ago");
@@ -35,7 +37,7 @@ export function formatAgo(secs: number, now = Date.now() / 1000): string {
   }
   const d = Math.floor(s / 86_400);
   if (d < 30) return d === 1 ? t("yesterday") : t("{count} days ago", { count: d });
-  return t("on {date}", { date: formatDate(secs) });
+  return formatDate(secs);
 }
 
 export function formatCount(n: number): string {
@@ -51,8 +53,9 @@ export function formatPercent(part: number, total: number): string {
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
   const s = ms / 1000;
-  if (s < 60) return `${decimal(s.toFixed(1))} s`;
-  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  if (s < 59.95) return `${decimal(s.toFixed(1))} s`;
+  const whole = Math.round(s);
+  return `${Math.floor(whole / 60)} min ${whole % 60} s`;
 }
 
 // Dates in the interface language ("Sep 11, 2025", "11 set 2025"), in the user's time zone.

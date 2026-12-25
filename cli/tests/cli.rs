@@ -727,6 +727,20 @@ fn removing_a_dll_says_why_not() {
     assert!(s.path("tool/bin/x.DLL").exists());
 }
 
+/// Only Linux allows such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn json_keeps_names_that_are_not_unicode() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Sandbox::new();
+    let odd = s.path("odd");
+    write(&odd.join(std::ffi::OsStr::from_bytes(b"caf\xe9/x.dll")), 10);
+    let args = ["remove", "../odd", "--dry-run", "--json"];
+    let value = s.run(&args).json();
+    let example = value["toVerify"][0]["examples"][0].as_str().unwrap();
+    assert!(example.ends_with("caf\0e9/x.dll"), "{example:?}");
+}
+
 #[test]
 fn finders_mark_dlls_and_do_not_count_them() {
     let s = Sandbox::new();
@@ -912,6 +926,135 @@ fn errors_show_their_cause_once() {
     assert_eq!(ran.err.matches("os error").count(), 1, "{}", ran.err);
 }
 
+#[test]
+fn values_that_make_no_sense_are_wrong_arguments() {
+    let s = Sandbox::new();
+    for (args, message) in [
+        (&["large", ".", "--min-size", "big"][..], "big"),
+        (&["old", ".", "--min-size", "1,500MB"], "1500MB"),
+        (&["duplicates", ".", "--min-size", "big"], "big"),
+        (&["large", ".", "--type", "nope"], "disk-image"),
+    ] {
+        let ran = s.run(args);
+        assert_eq!(ran.code, Some(2), "{args:?}: {}", ran.err);
+        assert!(ran.err.contains(message), "{args:?}: {}", ran.err);
+    }
+}
+
+#[test]
+fn folders_protected_at_the_same_time_are_all_kept() {
+    let s = Sandbox::new();
+    let children: Vec<_> = (0..16)
+        .map(|i| {
+            let mut command = s.command(&["protect", "add", &format!("../keep{i}")]);
+            command
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            command.spawn().unwrap()
+        })
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let list = s.run(&["protect", "list", "--json"]).json();
+    assert_eq!(list.as_array().unwrap().len(), 16, "{list}");
+}
+
+#[test]
+fn damaged_settings_do_not_turn_the_history_on() {
+    let s = Sandbox::new();
+    let snapshots = || {
+        let data = fs::read_dir(s.path("data"));
+        data.map_or(0, Iterator::count)
+    };
+    fs::create_dir_all(s.path("config")).unwrap();
+    for text in [
+        "{ \"keepScanHistory\": false",
+        "{ \"keepScanHistory\": false }",
+    ] {
+        fs::write(s.path("config/settings.json"), text).unwrap();
+        assert_eq!(s.run(&["scan", "."]).code, Some(0));
+        assert_eq!(snapshots(), 0, "{text}");
+    }
+    // No settings at all is the default: on.
+    fs::remove_file(s.path("config/settings.json")).unwrap();
+    assert_eq!(s.run(&["scan", "."]).code, Some(0));
+    assert_ne!(snapshots(), 0);
+}
+
+/// With a stand-in for `docker` that always fails: the real one is never called.
+#[cfg(unix)]
+#[test]
+fn a_category_that_cannot_be_checked_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Sandbox::new();
+    s.add_review_rule();
+    write(&s.path("proj/review-me/x.bin"), 2_000);
+    let docker = s.path("bin/docker");
+    fs::create_dir_all(s.path("bin")).unwrap();
+    fs::write(&docker, "#!/bin/sh\necho 'no daemon' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let clean = |extra: &[&str]| {
+        let mut args = vec!["clean", "--root", "..", "--dry-run", "-c", "docker"];
+        args.extend(extra);
+        let path = format!("{}:/usr/bin:/bin", s.path("bin").display());
+        Ran::from(s.command(&args).env("PATH", path).output().unwrap())
+    };
+    let review = ["-c", "review-me"];
+    let both = ["-c", "review-me", "--include-review"];
+    // Alone, next to something that is not selected, and next to something that is.
+    for (extra, code) in [(&[][..], 1), (&review, 1), (&both, 0)] {
+        let text = clean(extra);
+        assert_eq!(text.code, Some(code), "{extra:?}: {}{}", text.out, text.err);
+        assert!(text.out.contains("not responding"), "{}", text.out);
+        let mut args = extra.to_vec();
+        args.push("--json");
+        let json = clean(&args);
+        assert_eq!(json.code, Some(code), "{extra:?}: {}", json.err);
+        let errors = &json.json()["errors"];
+        assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
+        assert_eq!(errors[0]["ruleId"], "common.docker");
+        assert!(errors[0]["error"].as_str().unwrap().contains("docker"));
+    }
+}
+
+/// A disabled entry that is a link to a file elsewhere, with the switch of GNOME off.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_autostart_entry_is_changed_without_touching_what_it_links_to() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Sandbox::new();
+    let entry = s.path("xdg/autostart/zz-demo.desktop");
+    let shared = s.path("shared.desktop");
+    let text = "[Desktop Entry]\nName=Demo\nExec=/zz/demo\nX-GNOME-Autostart-enabled=false\n";
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&shared, text).unwrap();
+    std::os::unix::fs::symlink(&shared, &entry).unwrap();
+    // The real `systemctl` is never called.
+    fs::create_dir_all(s.path("bin")).unwrap();
+    fs::write(s.path("bin/systemctl"), "#!/bin/sh\nexit 1\n").unwrap();
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(s.path("bin/systemctl"), mode).unwrap();
+    for (action, enabled) in [("enable", true), ("disable", false), ("enable", true)] {
+        let out = s
+            .command(&["startup", action, "autostart:zz-demo.desktop", "--json"])
+            .env("PATH", format!("{}:/usr/bin:/bin", s.path("bin").display()))
+            .env("XDG_CONFIG_HOME", s.path("xdg"))
+            .env("XDG_CONFIG_DIRS", s.path("xdg-system"))
+            .output()
+            .unwrap();
+        let ran = Ran::from(out);
+        assert_eq!(ran.code, Some(0), "{action}: {}", ran.err);
+        let item = ran.json();
+        assert_eq!(item["id"], "autostart:zz-demo.desktop");
+        assert_eq!(item["enabled"], enabled, "after {action}: {item}");
+    }
+    assert_eq!(fs::read_to_string(&shared).unwrap(), text);
+    assert!(fs::symlink_metadata(&entry).unwrap().is_file());
+    let files = fs::read_dir(entry.parent().unwrap()).unwrap().count();
+    assert_eq!(files, 1, "nothing else is left there");
+}
+
 /// A stand-in for `systemctl` that remembers what is enabled: the real one is never called.
 #[cfg(target_os = "linux")]
 #[test]
@@ -956,6 +1099,12 @@ esac
         assert_eq!(items[0]["id"], id);
         assert_eq!(items[0]["enabled"], enabled, "after {action}");
     }
+    let stopped = startup(&["stop", id, "--json"]);
+    assert_eq!(stopped.code, Some(0), "{}", stopped.err);
+    assert_eq!(
+        stopped.json(),
+        serde_json::json!({ "id": id, "stopped": true })
+    );
 }
 
 /// Puts a clean in the log that moved `file` to a trash folder that is not one.

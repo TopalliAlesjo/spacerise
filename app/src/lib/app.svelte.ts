@@ -2,8 +2,8 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { appsChanged } from "./apps.svelte";
-import { resetAnalysis } from "./clean.svelte";
-import { resetFinders } from "./finders.svelte";
+import { cleanState, resetAnalysis } from "./clean.svelte";
+import { dropCleaned, resetFinders } from "./finders.svelte";
 import { cancelTask, runTask, whenFree, whileChanging, type Outcome } from "./tasks.svelte";
 import { t, tb } from "./i18n.svelte";
 
@@ -60,6 +60,11 @@ export function openStartupPage() {
 /** Which tab the History page shows. */
 export const historyOptions = $state({ tab: "cleans" as "cleans" | "changes" });
 
+export function openCleans() {
+  historyOptions.tab = "cleans";
+  ui.view = "history";
+}
+
 export function openChanges() {
   historyOptions.tab = "changes";
   ui.view = "history";
@@ -111,6 +116,8 @@ export const scanState = $state({
   /** Node shown in the scan view. */
   currentId: 0,
   crossFilesystems: false,
+  /** Unix seconds when the scan on screen ended; null when that is not known. */
+  scannedAt: null as number | null,
   /** Items were put back after this scan: its totals miss them. */
   outdated: false,
 });
@@ -118,6 +125,8 @@ export const scanState = $state({
 // Each scan gets a number; results of a scan the user cancelled are ignored, even if the
 // backend is still blocked (for example on a macOS permission prompt).
 let generation = 0;
+/** Ends the wait for the scan under way, whatever the backend is doing. */
+let stopWaiting = () => {};
 
 /** Scans a folder; asks first if that stops something else. */
 export function startScan(path: string) {
@@ -130,27 +139,27 @@ export function startScan(path: string) {
 /** Without asking, and without leaving the page: for a caller that already asked. */
 export async function scan(path: string): Promise<Outcome> {
   const mine = ++generation;
+  stopWaiting();
+  const stopped = new Promise<null>((resolve) => (stopWaiting = () => resolve(null)));
   scanState.status = "scanning";
   scanState.path = path;
   scanState.progress = null;
   scanState.error = "";
   try {
-    const summary = await runTask("scan", () =>
+    const running = runTask("scan", () =>
       api.startScan(path, scanState.crossFilesystems, (p) => {
         if (mine === generation) scanState.progress = p;
       }),
     );
-    if (mine !== generation) return "cancelled";
-    scanState.summary = summary;
-    scanState.currentId = summary.root.id;
-    scanState.status = "done";
-    scanState.outdated = false;
+    const summary = await Promise.race([running, stopped]);
+    if (!summary || mine !== generation) return "cancelled";
+    showScan(summary, Date.now() / 1000);
     return "done";
   } catch (e) {
     if (mine !== generation) return "cancelled";
     const message = api.errorMessage(e);
     if (message === "cancelled") {
-      leaveScan();
+      await leaveScan();
       return "cancelled";
     }
     scanState.error = message;
@@ -159,26 +168,50 @@ export async function scan(path: string): Promise<Outcome> {
   }
 }
 
-function leaveScan() {
+function showScan(summary: api.ScanSummary, scannedAt: number | null) {
+  scanState.summary = summary;
+  scanState.path = summary.rootPath;
+  scanState.currentId = summary.root.id;
+  scanState.scannedAt = scannedAt;
+  scanState.outdated = false;
+  scanState.status = "done";
+}
+
+/** Back to the scan before the one that was stopped. */
+async function leaveScan() {
+  const mine = generation;
+  try {
+    // The scan may have ended just before it was stopped: then the engine has the new one, and
+    // the folders of the old one would lead to others there.
+    const summary = await api.currentScan();
+    if (mine !== generation) return;
+    if (summary && summary.scanId !== scanState.summary?.scanId) {
+      showScan(summary, Date.now() / 1000);
+    }
+  } catch {
+    if (mine !== generation) return;
+  }
   scanState.status = scanState.summary ? "done" : "idle";
   // Starting another search cancels a scan too: do not take the user away from that page.
   if (!scanState.summary && ui.view === "scan") ui.view = "overview";
 }
 
 export async function cancelScan() {
-  generation++;
-  leaveScan();
-  await cancelTask();
+  const mine = ++generation;
+  stopWaiting();
+  try {
+    await cancelTask();
+  } finally {
+    if (mine === generation) await leaveScan();
+  }
 }
 
-/** Restores the last scan after a window reload. */
-export async function restoreScan() {
+/** Shows the scan the engine has: after a window reload, or when a search made it. */
+export async function restoreScan(scannedAt: number | null = null) {
+  const mine = generation;
   const summary = await api.currentScan();
-  if (summary) {
-    scanState.summary = summary;
-    scanState.path = summary.rootPath;
-    scanState.currentId = summary.root.id;
-    scanState.status = "done";
+  if (summary && mine === generation && scanState.status !== "scanning") {
+    showScan(summary, scannedAt);
   }
 }
 
@@ -194,6 +227,8 @@ export const preview = $state({
 });
 
 async function openPreview(build: () => Promise<api.PlanView | null>, app: api.AppView | null = null) {
+  // One review at a time: another would take the place of the list the user is reading.
+  if (preview.loading || preview.plan) return;
   preview.loading = true;
   notice.error = "";
   try {
@@ -209,8 +244,13 @@ async function openPreview(build: () => Promise<api.PlanView | null>, app: api.A
   }
 }
 
-export const reviewItems = (ids: number[]) => openPreview(() => api.previewClean(ids));
-export const reviewPaths = (paths: string[]) => openPreview(() => api.previewPaths(paths));
+/** Items of the analysis on screen. */
+export async function reviewItems(ids: number[]) {
+  const analysis = cleanState.analysis;
+  if (analysis) await openPreview(() => api.previewClean(analysis.analysisId, ids));
+}
+
+export const reviewPaths = (paths: string[], source: api.Source | null = null) => openPreview(() => api.previewPaths(paths, source));
 export const reviewUninstall = (app: api.AppView, includeData: boolean) =>
   openPreview(() => api.previewUninstall(app.id, includeData), app);
 
@@ -225,15 +265,11 @@ export function closePreview() {
 export function cleanFinished(report: api.CleanReport) {
   if (report.cleaned === 0 && report.freedBytes === 0) return;
   appsChanged(report.results.flatMap((r) => (r.path && r.outcome.status === "trashed" ? [r.path] : [])));
-  diskChanged();
-  refreshScanSummary();
-}
-
-/** Whatever page the change started from, results shown elsewhere no longer match the disk. */
-function diskChanged() {
   preview.cleans += 1;
   resetAnalysis();
-  resetFinders();
+  // What failed or was only partly removed is still there, and so are the other results.
+  dropCleaned(report.results.flatMap((r) => (r.path && (r.outcome.status === "trashed" || r.outcome.status === "deleted") ? [r.path] : [])));
+  refreshScanSummary();
 }
 
 // ── Undo a clean ──────────────────────────────────────────────────────────────
@@ -247,8 +283,12 @@ export interface Restore {
 /** Undo results by clean, so they stay in sight in History as well as in the dialog. */
 export const restores = $state<Record<string, Restore>>({});
 
-export async function undoClean(id: string) {
-  if (restores[id]?.running) return;
+/** Puts a clean back; asks first if that stops something else. */
+export function undoClean(id: string) {
+  if (!restores[id]?.running) whenFree(() => putBack(id), "undo");
+}
+
+async function putBack(id: string) {
   restores[id] = { running: true, report: null, error: "" };
   try {
     const report = await whileChanging("restore", () => api.restoreClean(id));
@@ -256,7 +296,10 @@ export async function undoClean(id: string) {
     if (report.restored > 0) {
       if (scanState.summary && report.scanOutdated) scanState.outdated = true;
       appsChanged([]);
-      diskChanged();
+      // Whatever page it started from, results shown elsewhere may miss what is back.
+      preview.cleans += 1;
+      resetAnalysis();
+      resetFinders();
     }
   } catch (e) {
     restores[id] = { running: false, report: null, error: api.errorMessage(e) };
@@ -277,8 +320,9 @@ export async function purgeClean(id: string) {
   try {
     const report = await whileChanging("purge", () => api.purgeClean(id));
     purges[id] = { running: false, report, error: "" };
-    // The trash is not part of any result on screen, but the disks and the history are.
     preview.cleans += 1;
+    // "Empty the trash" would still count what is gone.
+    if (report.deleted > 0 || report.bytes > 0) resetAnalysis();
   } catch (e) {
     purges[id] = { running: false, report: null, error: api.errorMessage(e) };
   }
@@ -294,7 +338,9 @@ export const exporting = $state({
 
 /** Asks where to save, then writes the folder shown in the space map as CSV. */
 export async function exportFolder(id: number, name: string) {
-  if (exporting.running) return;
+  // Another scan can end while the dialog is open, and `id` would be some other folder there.
+  const scanId = scanState.summary?.scanId;
+  if (exporting.running || scanId === undefined) return;
   exporting.running = true;
   exporting.done = null;
   exporting.error = "";
@@ -305,7 +351,7 @@ export async function exportFolder(id: number, name: string) {
       defaultPath: `Spacerise ${safeName}.csv`,
       filters: [{ name: "CSV", extensions: ["csv"] }],
     });
-    if (path) exporting.done = { rows: await api.exportScan(id, path), path };
+    if (path) exporting.done = { rows: await api.exportScan(scanId, id, path), path };
   } catch (e) {
     exporting.error = api.errorMessage(e);
   } finally {

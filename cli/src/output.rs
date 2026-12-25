@@ -16,6 +16,12 @@ pub fn on_closed_output(code: u8) {
     CLOSED_EXIT.store(code, Ordering::Relaxed);
 }
 
+/// The exit code set with [`on_closed_output`].
+#[cfg(test)]
+pub fn closed_exit() -> u8 {
+    CLOSED_EXIT.load(Ordering::Relaxed)
+}
+
 /// Writes to standard output. Unlike `print!` it never panics: when nobody reads the output
 /// any more (`| head`) or it cannot be written, the program ends here, so nothing that
 /// follows, such as a clean whose preview was cut short, can happen.

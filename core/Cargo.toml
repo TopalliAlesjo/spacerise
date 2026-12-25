@@ -12,6 +12,7 @@ blake3.workspace = true
 directories.workspace = true
 ignore.workspace = true
 rayon.workspace = true
+same-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true

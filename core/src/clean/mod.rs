@@ -1,7 +1,8 @@
 //! Cleaning: build a plan, preview it, then execute it.
 //!
 //! 1. [`CleanPlan::build`] runs every item through the [`SafetyGuard`]. Refused items are
-//!    listed with the reason and never deleted.
+//!    listed with the reason and never deleted. For what a search found, what the search said
+//!    must still be true, now and at step 3 ([`CleanPlan::for_duplicates`] and the ones after it).
 //! 2. The plan is shown to the user: exact paths, sizes, and (on request) every file.
 //! 3. [`execute`] re-checks each item and then, depending on [`Mode`], does nothing (dry
 //!    run), moves it to the system trash (default) or deletes it permanently.
@@ -9,6 +10,7 @@
 //!    goes on ([`running`]).
 //! 5. What went to the trash can be put back ([`restore`]) or deleted for good ([`purge`]).
 
+mod claim;
 pub mod journal;
 pub mod purge;
 pub mod restore;
@@ -25,12 +27,16 @@ use serde::{Deserialize, Serialize};
 use crate::analyze::{Action, Item, now_secs};
 use crate::apps::{Scope, reasons, refusal};
 use crate::delete::{self, Cause, Failure, StopAt};
+use crate::finders::FoundFile;
+use crate::finders::duplicates::{DuplicateFile, DuplicateGroup};
+use crate::finders::empty::EmptyFolder;
 use crate::inspect::Verify;
 use crate::providers::ProviderOp;
 use crate::rules::Risk;
 use crate::safety::{Approved, Origin, Refusal, SafetyGuard, normalise};
 use crate::scan::{CancelToken, Fingerprint, NodeKind, fingerprint};
 use crate::{Error, Result};
+use claim::Claim;
 use running::Running;
 use trashed::{Moved, Trashed, locate, move_to_trash};
 
@@ -58,6 +64,8 @@ enum Target {
 pub struct PlanEntry {
     item: Item,
     target: Target,
+    /// What must still be true of it, when a search found it.
+    claim: Option<Claim>,
 }
 
 impl PlanEntry {
@@ -106,6 +114,7 @@ pub struct Refused {
     /// Item label.
     pub label: String,
     /// Path, when the item is a path.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: Option<PathBuf>,
     /// Reason.
     pub reason: Refusal,
@@ -118,6 +127,9 @@ pub struct Refused {
     /// The item, kept so the plan can be forced later.
     #[serde(skip)]
     item: Option<Item>,
+    /// What must still be true of it, forced or not.
+    #[serde(skip)]
+    claim: Option<Claim>,
 }
 
 impl Refused {
@@ -130,6 +142,7 @@ impl Refused {
             verify: reason.verify(),
             reason,
             item: Some(item),
+            claim: None,
         }
     }
 }
@@ -144,7 +157,13 @@ fn path_entry(mut item: Item, approved: Approved) -> PlanEntry {
     PlanEntry {
         item,
         target: Target::Path(approved),
+        claim: None,
     }
+}
+
+/// Whether what a search said about `path` is still true.
+fn check_claim(claim: Option<&Claim>, path: &Path) -> std::result::Result<(), Refusal> {
+    claim.map_or(Ok(()), |c| c.check(path))
 }
 
 /// Whether a folder above `path` is in `paths`.
@@ -196,6 +215,91 @@ impl CleanPlan {
     /// merged into it, so nothing is deleted twice. Items inside a refused one are checked
     /// on their own, except that a selected folder with DLLs is kept whole.
     pub fn build(items: Vec<Item>, origin: Origin, guard: &SafetyGuard) -> CleanPlan {
+        let items = items.into_iter().map(|item| (item, None)).collect();
+        Self::build_claimed(items, origin, guard)
+    }
+
+    /// The plan for copies the user selected among the results of a search. Each one only goes
+    /// while a copy that is not selected stays, both as the search saw them. `None` when one of
+    /// the paths is not in these results.
+    pub fn for_duplicates(
+        groups: &[DuplicateGroup],
+        selected: &[PathBuf],
+        guard: &SafetyGuard,
+    ) -> Option<CleanPlan> {
+        let chosen: HashSet<&PathBuf> = selected.iter().collect();
+        // A copy in the trash goes when it is emptied.
+        let trash = &guard.config().trash;
+        let trashed = |f: &&DuplicateFile| trashed::trash_around(&f.path, trash).is_some();
+        let copies = groups.iter().flat_map(|group| {
+            let (go, stay): (Vec<&DuplicateFile>, Vec<&DuplicateFile>) =
+                group.files.iter().partition(|f| chosen.contains(&f.path));
+            let kept: Arc<[DuplicateFile]> = if go.is_empty() {
+                Arc::default()
+            } else {
+                stay.into_iter().filter(|f| !trashed(f)).cloned().collect()
+            };
+            go.into_iter().map(move |file| {
+                let claim = Claim::Copy {
+                    seen: file.seen,
+                    kept: Arc::clone(&kept),
+                };
+                (
+                    file.path.clone(),
+                    (Some(file.seen.fingerprint), Some(claim)),
+                )
+            })
+        });
+        Self::build_found(selected, copies, guard)
+    }
+
+    /// The plan for large files, old files or screenshots the user selected: one that changed
+    /// since the search is skipped, unless forced. `None` as in [`CleanPlan::for_duplicates`].
+    pub fn for_files(
+        files: &[FoundFile],
+        selected: &[PathBuf],
+        guard: &SafetyGuard,
+    ) -> Option<CleanPlan> {
+        let files = files.iter().map(|f| (f.path.clone(), (Some(f.seen), None)));
+        Self::build_found(selected, files, guard)
+    }
+
+    /// The plan for empty folders the user selected. One that holds something by now stays.
+    /// `None` as in [`CleanPlan::for_duplicates`].
+    pub fn for_empty_folders(
+        folders: &[EmptyFolder],
+        selected: &[PathBuf],
+        guard: &SafetyGuard,
+    ) -> Option<CleanPlan> {
+        let folders = folders
+            .iter()
+            .map(|f| (f.path.clone(), (None, Some(Claim::EmptyFolder))));
+        Self::build_found(selected, folders, guard)
+    }
+
+    /// Items as the search saw them, or as they are now where it only has a claim.
+    fn build_found(
+        selected: &[PathBuf],
+        known: impl Iterator<Item = (PathBuf, (Option<Fingerprint>, Option<Claim>))>,
+        guard: &SafetyGuard,
+    ) -> Option<CleanPlan> {
+        let items = claim::find_all(selected, known)?
+            .into_iter()
+            .map(|(path, (look, claim))| {
+                let path = normalise(&path);
+                // One that is gone is refused below, with the reason.
+                let look = look.or_else(|| fingerprint(&path).ok()).unwrap_or(UNKNOWN);
+                (item_for_path(&path, look), claim)
+            })
+            .collect();
+        Some(Self::build_claimed(items, Origin::User, guard))
+    }
+
+    fn build_claimed(
+        items: Vec<(Item, Option<Claim>)>,
+        origin: Origin,
+        guard: &SafetyGuard,
+    ) -> CleanPlan {
         let mut plan = CleanPlan {
             entries: Vec::new(),
             refused: Vec::new(),
@@ -203,10 +307,10 @@ impl CleanPlan {
         };
         let mut seen_ops = Vec::new();
         let mut candidates = Vec::new();
-        for item in items {
+        for (item, claim) in items {
             match &item.action {
                 Action::Delete { path, fingerprint } => {
-                    candidates.push((normalise(path), *fingerprint, item));
+                    candidates.push((normalise(path), *fingerprint, item, claim));
                 }
                 Action::Provider { op } => {
                     if seen_ops.contains(op) {
@@ -218,6 +322,7 @@ impl CleanPlan {
                         Ok(()) => plan.entries.push(PlanEntry {
                             item,
                             target: Target::Provider(op),
+                            claim: None,
                         }),
                         Err(reason) => plan.refused.push(Refused::new(item, reason)),
                     }
@@ -229,7 +334,7 @@ impl CleanPlan {
         let mut seen: HashSet<PathBuf> = HashSet::new();
         let mut approved_paths: HashSet<PathBuf> = HashSet::new();
         let mut kept_whole: HashMap<PathBuf, Refusal> = HashMap::new();
-        for (path, fingerprint, item) in candidates {
+        for (path, fingerprint, item, claim) in candidates {
             if !seen.insert(path.clone()) || is_inside_any(&path, &approved_paths) {
                 continue;
             }
@@ -238,16 +343,24 @@ impl CleanPlan {
                 plan.refused.push(Refused::new(item, reason.clone()));
                 continue;
             }
-            match guard.approve(&path, Some(&fingerprint), origin) {
+            let checked = check_claim(claim.as_ref(), &path)
+                .and_then(|()| guard.approve(&path, Some(&fingerprint), origin));
+            match checked {
                 Ok(approved) => {
                     approved_paths.insert(path);
-                    plan.entries.push(path_entry(item, approved));
+                    plan.entries.push(PlanEntry {
+                        claim,
+                        ..path_entry(item, approved)
+                    });
                 }
                 Err(reason) => {
                     if matches!(reason, Refusal::NeedsVerification { .. }) {
                         kept_whole.insert(path, reason.clone());
                     }
-                    plan.refused.push(Refused::new(item, reason));
+                    plan.refused.push(Refused {
+                        claim,
+                        ..Refused::new(item, reason)
+                    });
                 }
             }
         }
@@ -268,16 +381,10 @@ impl CleanPlan {
             refused: Vec::new(),
             origin: Origin::Uninstall,
         };
-        // Replaced by what the guard sees when it approves a path.
-        let unknown = Fingerprint {
-            kind: NodeKind::Other,
-            mtime: None,
-            len: None,
-        };
         let item = |path: &Path| Item {
             rule_id: "uninstall".into(),
             category: crate::rules::Category::Leftovers,
-            ..item_for_path(path, unknown)
+            ..item_for_path(path, UNKNOWN)
         };
         let mut refuse = |path: &Path, reason: Refusal| {
             // Nothing here can be forced, so no item is kept for it.
@@ -352,9 +459,18 @@ impl CleanPlan {
                 still_refused.push(Refused::new(item, refused.reason));
                 continue;
             };
-            match guard.approve_with(path, Some(fingerprint), self.origin, true) {
-                Ok(approved) => self.entries.push(path_entry(item, approved)),
-                Err(reason) => still_refused.push(Refused::new(item, reason)),
+            let claim = refused.claim;
+            let checked = check_claim(claim.as_ref(), path)
+                .and_then(|()| guard.approve_with(path, Some(fingerprint), self.origin, true));
+            match checked {
+                Ok(approved) => self.entries.push(PlanEntry {
+                    claim,
+                    ..path_entry(item, approved)
+                }),
+                Err(reason) => still_refused.push(Refused {
+                    claim,
+                    ..Refused::new(item, reason)
+                }),
             }
         }
         self.refused = still_refused;
@@ -493,6 +609,7 @@ pub struct EntryResult {
     /// Item label.
     pub label: String,
     /// Path, when the item is a path.
+    #[serde(default, with = "crate::path_serde")]
     pub path: Option<PathBuf>,
     /// Bytes of the item.
     pub size: u64,
@@ -724,7 +841,7 @@ where
             if let Some(running) = &mut running {
                 running.about_to(done, &result);
             }
-            clean_entry(entry, options, guard, &mut landed)
+            clean_entry(entry, options, guard, cancel, &mut landed)
         };
         app_gone |= entry.is_app() && result.outcome == Outcome::Trashed;
         result.trashed = landed.as_ref().and_then(Moved::settled);
@@ -753,6 +870,7 @@ fn clean_entry(
     entry: &PlanEntry,
     options: CleanOptions,
     guard: &SafetyGuard,
+    cancel: &CancelToken,
     moved: &mut Option<Moved>,
 ) -> (Outcome, u64) {
     let skipped = |reason: String| (Outcome::Skipped { reason }, 0);
@@ -782,6 +900,12 @@ fn clean_entry(
                 && let Some(Err(reason)) = approved.scope().map(|s| s.recheck(guard))
             {
                 return skipped(reason.to_string());
+            }
+            // First, because comparing copies takes time and the guard must have the last word.
+            if let Some(claim) = &entry.claim
+                && let Err(reason) = claim.confirm(approved.path(), cancel)
+            {
+                return skipped(reason);
             }
             // Second check, immediately before touching the file system.
             let fresh = match guard.recheck_with(approved, entry.compares_contents()) {
@@ -825,6 +949,13 @@ pub fn items_for_paths(paths: &[PathBuf], cancel: &CancelToken) -> Vec<Item> {
         })
         .collect()
 }
+
+/// Stands in for what the guard sees when it approves a path.
+const UNKNOWN: Fingerprint = Fingerprint {
+    kind: NodeKind::Other,
+    mtime: None,
+    len: None,
+};
 
 fn item_for_path(path: &Path, fingerprint: Fingerprint) -> Item {
     Item {

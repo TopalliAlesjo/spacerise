@@ -16,6 +16,7 @@
   import { ruleText, t, th, tb, tn } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
   import Tile, { type Part } from "../components/Tile.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import UsageBar from "../components/UsageBar.svelte";
   import Sparkline from "../components/Sparkline.svelte";
   import FdaBanner from "../components/FdaBanner.svelte";
@@ -27,7 +28,7 @@
   import { cleanState, selectedItems } from "../lib/clean.svelte";
   import { chooseAndScan } from "../lib/commands.svelte";
   import { duplicateFinder, duplicateOptions, fileFinders, filesOptions, removableCopies, type FilesTab } from "../lib/finders.svelte";
-  import { almostFull, recentPoints } from "../lib/disks";
+  import { almostFull, diskName, recentPoints } from "../lib/disks";
 
   let error = $state("");
   // The box stays in sight right after it was ticked.
@@ -98,6 +99,10 @@
     return holding.sort((a, b) => b.mountPoint.length - a.mountPoint.length)[0] ?? own[0] ?? null;
   });
 
+  const notChecked = $derived(check.failed.length > 0 ? t("Could not be checked: {steps}.", { steps: check.failed.map((s) => t(s)).join(", ") }) : "");
+  /** The result of the check, as the big card shows it. */
+  const checked = $derived(!analyzed ? notChecked : [ready > 0 ? t("{size} ready to free", { size: formatBytes(ready) }) : t("Nothing selected to clean"), notChecked].filter(Boolean).join(". "));
+
   /** Offered after a check, until the user takes it up; from then on it is in Settings. */
   const autoOffered = $derived(check.last !== null && !startedWithAuto);
 
@@ -161,10 +166,12 @@
     <h1>{t("Overview")}</h1>
   </header>
 
+  <PageStatus running={check.running} start={t("Checking your computer…")} end={checked} />
+
   <FdaBanner bind:status={fda} />
 
   {#if error}
-    <p class="error">{t("Could not read disks: {error}", { error: tb(error) })}</p>
+    <p class="error" role="alert">{t("Could not read disks: {error}", { error: tb(error) })}</p>
   {/if}
 
   <section class="card hero" class:low={full.length > 0} aria-labelledby="free-title">
@@ -197,10 +204,10 @@
         <p class="muted">{t("One click looks at junk, apps, large files, duplicates and old screenshots. Nothing is removed until you confirm.")}</p>
       {/if}
       {#each full as disk (disk.mountPoint)}
-        <p class="low-text">{t("{disk} is almost full: {size} free ({percent}).", { disk: disk.label, size: formatBytes(disk.available), percent: formatPercent(disk.available, disk.total) })}</p>
+        <p class="low-text">{t("{disk} is almost full: {size} free ({percent}).", { disk: diskName(disk), size: formatBytes(disk.available), percent: formatPercent(disk.available, disk.total) })}</p>
       {/each}
-      {#if !check.running && check.failed.length > 0}
-        <p class="low-text">{t("Could not be checked: {steps}.", { steps: check.failed.map((s) => t(s)).join(", ") })}</p>
+      {#if !check.running && notChecked}
+        <p class="low-text">{notChecked}</p>
       {/if}
       <div class="actions">
         {#if check.running}
@@ -223,7 +230,7 @@
     {#if mainDisk}
       {@const canFree = analyzed ? Math.min(ready, mainDisk.used) : 0}
       <div class="main-disk">
-        <span class="muted">{mainDisk.label}</span>
+        <span class="muted">{diskName(mainDisk)}</span>
         <span>{@html th("<strong>{free}</strong> free of {total}", { free: formatBytes(mainDisk.available), total: formatBytes(mainDisk.total) })}</span>
         <span class="split" aria-hidden="true">
           <span class="used" style:flex-grow={(mainDisk.used - canFree) / mainDisk.total}></span>
@@ -262,7 +269,7 @@
       sub={memory ? t("Used of {total}", { total: formatBytes(memory.status.total) }) : t("Loading…")} value={memory ? formatBytes(memory.status.used) : ""} total={memory?.status.total}
       parts={memory?.apps.slice(0, 3).map((a) => part(a.name, a.memory))} />
     <Tile icon="monitor" title={t("Start by themselves")} onclick={openStartupPage}
-      sub={startup ? (avoidable.length > 0 ? tn(avoidable.length, "{count} you can turn off safely", "{count} you can turn off safely", { count: formatCount(avoidable.length) }) : t("Nothing to turn off")) : t("Loading…")}
+      sub={startup ? (avoidable.length > 0 ? tn(avoidable.length, "{count} is safe to turn off", "{count} are safe to turn off", { count: formatCount(avoidable.length) }) : t("Nothing to turn off")) : t("Loading…")}
       value={startup ? formatCount(starting.length) : ""}
       parts={(avoidable.length > 0 ? avoidable : starting).slice(0, 3).map((i) => ({ label: i.name, text: i.running && i.memory > 0 ? formatBytes(i.memory) : "" }))} />
     <Tile icon="trend" title={t("What changed")} onclick={openChanges}
@@ -283,7 +290,7 @@
           <div class="top">
             <Icon name="disk" size={22} />
             <div class="title">
-              <strong>{disk.label}</strong>
+              <strong>{diskName(disk)}</strong>
               <span class="muted mono">{disk.mountPoint} · {disk.fileSystem}{disk.removable ? ` · ${t("removable")}` : ""}</span>
             </div>
             {#if almostFull(disk)}<span class="badge review">{t("Almost full")}</span>{/if}

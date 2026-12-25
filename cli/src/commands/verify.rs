@@ -1,7 +1,7 @@
 //! The "To verify" section: DLLs, drivers and folders that hold some. Spacerise shows them
 //! and never removes them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use spacerise_core::analyze::Analysis;
@@ -18,13 +18,15 @@ const SHOWN: usize = 10;
 #[serde(rename_all = "camelCase")]
 pub struct Row {
     /// The file or folder (a name for the recycle bin on Windows).
-    path: String,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
+    path: PathBuf,
     /// Bytes, when they were measured. Never part of a total.
     size: Option<u64>,
     /// How many DLLs or drivers it is or holds.
     count: u64,
     /// Up to three of their paths.
-    examples: Vec<String>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
+    examples: Vec<PathBuf>,
 }
 
 /// What an analysis found but does not offer, largest first.
@@ -34,7 +36,7 @@ pub fn from_analysis(analysis: &Analysis) -> Vec<Row> {
         .iter()
         .flat_map(|f| &f.to_verify)
         .map(|v| Row {
-            path: v.path.display().to_string(),
+            path: v.path.clone(),
             size: Some(v.size),
             count: v.count,
             examples: v.examples.clone(),
@@ -49,7 +51,7 @@ pub fn from_refused(refused: &[Refused]) -> impl Iterator<Item = Row> + '_ {
     refused.iter().filter_map(|r| {
         let verify = r.verify.as_ref()?;
         Some(Row {
-            path: r.label.clone(),
+            path: r.path.clone().unwrap_or_else(|| r.label.clone().into()),
             size: None,
             count: verify.count,
             examples: verify.examples.clone(),
@@ -80,7 +82,7 @@ pub fn print_section(rows: &[Row], all: bool) {
         let size = row.size.map(format_bytes).unwrap_or_default();
         outln!(
             "  {size:>9}  {}  ({})",
-            short_path(&row.path),
+            short_path(&row.path.to_string_lossy()),
             plural(row.count, "DLL or driver file", "DLL or driver files")
         );
         // A single file is its own example.
@@ -88,7 +90,7 @@ pub fn print_section(rows: &[Row], all: bool) {
             continue;
         }
         for example in &row.examples {
-            outln!("               {}", short_path(example));
+            outln!("               {}", short_path(&example.to_string_lossy()));
         }
         let more = row.count.saturating_sub(row.examples.len() as u64);
         if more > 0 {
@@ -100,4 +102,24 @@ pub fn print_section(rows: &[Row], all: bool) {
     }
     print_advice();
     outln!();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_that_are_not_unicode_stay_exact() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"/caf\xe9")).to_path_buf();
+        let row = Row {
+            path: path.clone(),
+            size: None,
+            count: 1,
+            examples: vec![path],
+        };
+        let json = serde_json::to_value(&row).unwrap();
+        assert_eq!(json["path"], "/caf\0e9");
+        assert_eq!(json["examples"][0], "/caf\0e9");
+    }
 }

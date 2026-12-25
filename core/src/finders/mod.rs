@@ -16,7 +16,7 @@ use std::time::UNIX_EPOCH;
 use ignore::{WalkBuilder, WalkState};
 use serde::Serialize;
 
-use crate::scan::{CancelToken, NodeKind, ScanTree};
+use crate::scan::{CancelToken, Fingerprint, NodeKind, ScanTree, fingerprint_of};
 use crate::{Error, Result};
 
 /// A file reported by a finder.
@@ -24,6 +24,7 @@ use crate::{Error, Result};
 #[serde(rename_all = "camelCase")]
 pub struct FoundFile {
     /// Full path.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Bytes on disk.
     pub size: u64,
@@ -33,6 +34,9 @@ pub struct FoundFile {
     pub last_used: Option<i64>,
     /// Kind of file, from its extension.
     pub file_type: types::FileType,
+    /// What the search saw, compared before the file is cleaned.
+    #[serde(skip)]
+    pub seen: Fingerprint,
 }
 
 /// Files of at least `min_size` bytes in a scan, largest first, optionally of one type.
@@ -61,6 +65,11 @@ pub fn find_large(
                 mtime: node.mtime(),
                 last_used: node.mtime(),
                 file_type,
+                seen: Fingerprint {
+                    kind: node.kind(),
+                    mtime: node.mtime(),
+                    len: Some(node.apparent_size()),
+                },
             })
         })
         .collect();
@@ -130,6 +139,7 @@ pub fn find_old(
                             size: info.alloc,
                             mtime,
                             last_used,
+                            seen: fingerprint_of(&md),
                         });
                 }
                 WalkState::Continue

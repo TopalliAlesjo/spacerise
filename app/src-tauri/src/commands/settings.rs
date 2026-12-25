@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
+use spacerise_core::path_serde::JsonPath;
 use spacerise_core::settings::{Settings, settings_path};
 
 use tauri::State;
@@ -14,8 +15,11 @@ use crate::state::{AppState, lock};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     protected: Vec<PathBuf>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     settings_file: Option<PathBuf>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     log_file: Option<PathBuf>,
     force_without_asking: bool,
     keep_scan_history: bool,
@@ -33,6 +37,13 @@ fn view(settings: Settings) -> SettingsView {
     }
 }
 
+fn change(
+    change: impl FnOnce(&mut Settings) -> spacerise_core::Result<()>,
+) -> CmdResult<SettingsView> {
+    let (settings, ()) = Settings::update(change).map_err(err)?;
+    Ok(view(settings))
+}
+
 #[tauri::command]
 pub fn get_settings() -> CmdResult<SettingsView> {
     Settings::load().map(view).map_err(err)
@@ -40,28 +51,25 @@ pub fn get_settings() -> CmdResult<SettingsView> {
 
 /// Never clean `path` again (nor anything inside it).
 #[tauri::command]
-pub fn protect_folder(path: PathBuf) -> CmdResult<SettingsView> {
-    let mut settings = Settings::load().map_err(err)?;
-    settings.protect(&path).map_err(err)?;
-    settings.save().map_err(err)?;
-    Ok(view(settings))
+pub fn protect_folder(path: JsonPath) -> CmdResult<SettingsView> {
+    change(|s| s.protect(&path.0).map(|_| ()))
 }
 
 #[tauri::command]
-pub fn unprotect_folder(path: PathBuf) -> CmdResult<SettingsView> {
-    let mut settings = Settings::load().map_err(err)?;
-    settings.unprotect(&path);
-    settings.save().map_err(err)?;
-    Ok(view(settings))
+pub fn unprotect_folder(path: JsonPath) -> CmdResult<SettingsView> {
+    change(|s| {
+        s.unprotect(&path.0);
+        Ok(())
+    })
 }
 
 /// "Don't ask again" for Force (only ever skips the question when items go to the trash).
 #[tauri::command]
 pub fn set_force_without_asking(value: bool) -> CmdResult<SettingsView> {
-    let mut settings = Settings::load().map_err(err)?;
-    settings.force_without_asking = value;
-    settings.save().map_err(err)?;
-    Ok(view(settings))
+    change(|s| {
+        s.force_without_asking = value;
+        Ok(())
+    })
 }
 
 /// Keep folder sizes after each scan, the free space of each disk and the list of apps and startup
@@ -69,13 +77,14 @@ pub fn set_force_without_asking(value: bool) -> CmdResult<SettingsView> {
 /// Turning it off also deletes what was kept so far.
 #[tauri::command]
 pub fn set_keep_scan_history(state: State<'_, AppState>, value: bool) -> CmdResult<SettingsView> {
-    let mut settings = Settings::load().map_err(err)?;
-    settings.keep_scan_history = value;
-    settings.save().map_err(err)?;
+    let view = change(|s| {
+        s.keep_scan_history = value;
+        Ok(())
+    })?;
     if !value {
         forget_scan_history(state)?;
     }
-    Ok(view(settings))
+    Ok(view)
 }
 
 /// Deletes everything kept to show what changed.

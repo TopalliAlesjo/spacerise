@@ -11,8 +11,8 @@ export const tasks = $state({
   running: null as Task | null,
   /** Files are being moved: nothing else may start until it ends. */
   changing: null as "clean" | "restore" | "purge" | null,
-  /** A start that waits for the user's answer. */
-  waiting: null as { start: () => void } | null,
+  /** A start that waits for the user's answer: of a search, or of an undo. */
+  waiting: null as { start: () => void; kind: "search" | "undo" } | null,
 });
 
 let current = 0;
@@ -35,13 +35,15 @@ export async function cancelTask() {
 }
 
 /** Starts at once when nothing is running; otherwise asks first. */
-export function whenFree(start: () => void) {
-  if (tasks.running || tasks.changing) tasks.waiting = { start };
+export function whenFree(start: () => void, kind: "search" | "undo" = "search") {
+  if (tasks.running || tasks.changing) tasks.waiting = { start, kind };
   else start();
 }
 
 /** Marks a clean, an undo or a purge as under way. */
 export async function whileChanging<T>(kind: "clean" | "restore" | "purge", work: () => Promise<T>): Promise<T> {
+  // The engine refuses a second one: its end is not the end of the first.
+  if (tasks.changing) return work();
   tasks.changing = kind;
   try {
     return await work();

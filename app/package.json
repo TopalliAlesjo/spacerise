@@ -1,7 +1,7 @@
 {
   "name": "spacerise-app",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
-    "check:i18n": "node scripts/check-i18n.mjs"
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
@@ -23,10 +24,12 @@
     "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.9",
     "@types/d3-hierarchy": "^3.1.7",
+    "happy-dom": "^21.0.4",
     "svelte": "^5.61.0",
     "svelte-check": "^4.8.0",
     "tslib": "^2.9.1",
     "typescript": "~6.0.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }

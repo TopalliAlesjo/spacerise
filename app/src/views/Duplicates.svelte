@@ -3,14 +3,15 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import VerifyBadge from "../components/VerifyBadge.svelte";
   import LibraryDetails from "../components/LibraryDetails.svelte";
   import WhoUsesButton from "../components/WhoUsesButton.svelte";
   import type * as api from "../lib/api";
   import { folderName, formatBytes, formatCount, formatDate, formatDuration, shortPath } from "../lib/format";
-  import { revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
-  import { duplicateFinder, duplicateOptions as options, findDuplicates, removableCopies as removable } from "../lib/finders.svelte";
+  import { preview, revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
+  import { allCopiesSelected, copiesToRemove, duplicateFinder, duplicateOptions as options, findDuplicates, removableCopies as removable } from "../lib/finders.svelte";
   import { needsVerify } from "../lib/verify";
 
   const selected = duplicateFinder.selected;
@@ -25,15 +26,18 @@
     if (typeof picked === "string") options.root = picked;
   }
 
-  /** Selects every copy except the oldest of each group (DLL files are never selected). */
   function keepOldest() {
     selected.clear();
-    for (const group of report?.groups ?? []) {
-      group.files.slice(1).forEach((f) => {
-        if (!needsVerify(f.path)) selected.add(f.path);
-      });
-    }
+    for (const path of copiesToRemove(report?.groups ?? [])) selected.add(path);
   }
+
+  /** Groups drawn at a time: thousands of them would make the page slow. */
+  const PAGE = 200;
+  let shown = $state(PAGE);
+  $effect(() => {
+    if (running) shown = PAGE;
+  });
+  const hidden = $derived(Math.max(0, (report?.groups.length ?? 0) - shown));
 
   /** DLL files whose details are open. */
   const detailed = new SvelteSet<string>();
@@ -51,9 +55,7 @@
   const totalRemovable = $derived(report?.groups.reduce((s, g) => s + removable(g), 0) ?? 0);
 
   // Never let every copy of a group be selected: one must always remain.
-  const allCopiesSelected = $derived(
-    report?.groups.some((g) => g.files.every((f) => selected.has(f.path))) ?? false,
-  );
+  const noneLeft = $derived(allCopiesSelected(report?.groups ?? [], selected));
   const selectedSize = $derived(
     report?.groups.reduce((s, g) => s + g.files.filter((f) => selected.has(f.path)).length * g.size, 0) ?? 0,
   );
@@ -89,8 +91,13 @@
     </button>
   </div>
 
+  <PageStatus
+    {running}
+    start={t("Searching…")}
+    end={!report ? "" : report.groups.length === 0 ? t("No duplicates found") : tn(report.groups.length, "{count} group", "{count} groups", { count: formatCount(report.groups.length) })}
+  />
   {#if running}<p class="muted">{progress ? progressText(progress) : t("Starting…")}</p>{/if}
-  {#if error}<p class="error">{tb(error)}</p>{/if}
+  {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 
   {#if report}
     <p class="muted small">
@@ -104,7 +111,7 @@
         <button class="btn small ghost" onclick={() => selected.clear()}>{t("Clear selection")}</button>
       </div>
       <div class="groups">
-        {#each report.groups as group (group.hash + group.files[0].path)}
+        {#each report.groups.slice(0, shown) as group (group.hash + group.files[0].path)}
           <section class="card group">
             <h2>
               <span>{group.files.length} × {formatBytes(group.size)}</span>
@@ -139,12 +146,21 @@
           </section>
         {/each}
       </div>
+      {#if hidden > 0}
+        <div class="row-actions more">
+          <button class="btn small" onclick={() => (shown += PAGE)}>{t("Show more")}</button>
+          <span class="muted small">
+            {tn(hidden, "{count} more group is not shown.", "{count} more groups are not shown.", { count: formatCount(hidden) })}
+            {t("The totals and “Select all but the oldest copy” cover every group.")}
+          </span>
+        </div>
+      {/if}
       <div class="bar card">
         <span>
           {@html th(selected.size === 1 ? "<strong>{count}</strong> file selected · <strong>{size}</strong>" : "<strong>{count}</strong> files selected · <strong>{size}</strong>", { count: formatCount(selected.size), size: formatBytes(selectedSize) })}
-          {#if allCopiesSelected}<span class="warn"> · {t("keep at least one copy of each file")}</span>{/if}
+          {#if noneLeft}<span class="warn"> · {t("keep at least one copy of each file")}</span>{/if}
         </span>
-        <button class="btn primary" disabled={selected.size === 0 || allCopiesSelected} onclick={() => reviewPaths([...selected])}>
+        <button class="btn primary" disabled={selected.size === 0 || noneLeft || preview.loading} onclick={() => reviewPaths([...selected], "duplicates")}>
           {t("Review & remove…")}
         </button>
       </div>
@@ -204,6 +220,10 @@
   .row-actions {
     display: flex;
     gap: 8px;
+  }
+
+  .more {
+    align-items: center;
   }
 
   .groups {

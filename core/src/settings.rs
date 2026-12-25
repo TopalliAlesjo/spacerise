@@ -4,6 +4,7 @@
 //! cleaned. The safety guard refuses them, everything inside them, and any folder that
 //! contains one, whatever proposes the deletion (rules, finders or the user by hand).
 
+use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ const FILE_NAME: &str = "settings.json";
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Folders (or files) that are never cleaned.
+    #[serde(with = "crate::path_serde")]
     pub protected: Vec<PathBuf>,
     /// "Don't ask again" for Force: skip the confirmation when forced items go to the trash.
     /// Permanent deletion always asks.
@@ -209,21 +211,53 @@ impl Settings {
         }
     }
 
-    /// Saves the settings.
-    pub fn save(&self) -> Result<()> {
-        let path = settings_path().ok_or(Error::NoHome)?;
-        self.save_to(&path)
+    /// Whether the user lets Spacerise keep what it needs to show what changed. Settings that
+    /// cannot be read may say no, so then the answer is no.
+    pub fn keeps_history() -> bool {
+        Settings::load().is_ok_and(|s| s.keep_scan_history)
     }
 
-    /// Saves settings to an explicit file, atomically (write, then rename).
+    /// Changes the settings: loads them, applies `change` and saves the result. Other changes, also
+    /// by other Spacerise processes, wait until this one is done, so none is lost. Returns the
+    /// settings as they are now, and what `change` returned; when it fails nothing is saved.
+    pub fn update<T>(change: impl FnOnce(&mut Settings) -> Result<T>) -> Result<(Settings, T)> {
+        let path = settings_path().ok_or(Error::NoHome)?;
+        Settings::update_at(&path, change)
+    }
+
+    fn update_at<T>(
+        path: &Path,
+        change: impl FnOnce(&mut Settings) -> Result<T>,
+    ) -> Result<(Settings, T)> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        }
+        // A file of its own, never deleted: the settings file is replaced by every save.
+        let lock = path.with_extension("json.lock");
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock)
+            .map_err(|e| Error::io(&lock, e))?;
+        // Without locks (some network disks) settings can still be changed, one at a time.
+        let _ = file.lock();
+        let before = Settings::load_from(path)?;
+        let mut settings = before.clone();
+        let result = change(&mut settings)?;
+        if settings != before {
+            settings.save_to(path)?;
+        }
+        Ok((settings, result))
+    }
+
+    /// Saves settings to an explicit file, atomically. To change the user's settings, use
+    /// [`Settings::update`].
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
         }
-        let tmp = path.with_extension("json.tmp");
-        let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(&tmp, text).map_err(|e| Error::io(&tmp, e))?;
-        std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
+        crate::atomic_file::replace(path, &serde_json::to_string_pretty(self)?)
     }
 
     /// Adds a protected folder (absolute), as written: a link in it may lead elsewhere one
@@ -301,6 +335,33 @@ mod tests {
         let mut loaded = loaded;
         assert!(loaded.unprotect(&target));
         assert!(!loaded.unprotect(&target));
+    }
+
+    #[test]
+    fn simultaneous_updates_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cfg/settings.json");
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let (file, folder) = (&file, dir.path().join(i.to_string()));
+                scope.spawn(move || Settings::update_at(file, |s| s.protect(&folder)).unwrap());
+            }
+        });
+        assert_eq!(Settings::load_from(&file).unwrap().protected.len(), 16);
+    }
+
+    #[test]
+    fn a_failed_update_saves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let failed = Settings::update_at(&file, |s| {
+            s.force_without_asking = true;
+            s.protect(Path::new("relative"))
+        });
+        assert!(failed.is_err() && !file.exists());
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(Settings::update_at(&file, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
     }
 
     #[test]

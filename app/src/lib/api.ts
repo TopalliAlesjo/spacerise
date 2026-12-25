@@ -63,6 +63,8 @@ export interface ScanStats {
 }
 
 export interface ScanSummary {
+  /** Which scan this is: node ids only mean something within one. */
+  scanId: number;
   root: NodeView;
   rootPath: string;
   stats: ScanStats;
@@ -222,6 +224,8 @@ export interface Finding {
 }
 
 export interface AnalysisView {
+  /** Item ids only mean something within one analysis. */
+  analysisId: number;
   findings: Finding[];
   total: number;
   durationMs: number;
@@ -320,8 +324,12 @@ export interface HistoryRecord extends CleanReport {
   source: string;
 }
 
-export const previewClean = (itemIds: number[]) => invoke<PlanView>("preview_clean", { itemIds });
-export const previewPaths = (paths: string[]) => invoke<PlanView>("preview_paths", { paths });
+/** Which search found some paths. The engine checks them against what it saw then. */
+export type Source = "large" | "old" | "screenshots" | "empty" | "duplicates";
+
+export const previewClean = (analysisId: number, itemIds: number[]) => invoke<PlanView>("preview_clean", { analysisId, itemIds });
+/** `source` is null for paths of the space map. */
+export const previewPaths = (paths: string[], source: Source | null) => invoke<PlanView>("preview_paths", { paths, source });
 export const forcePlan = (planId: number) => invoke<PlanView>("force_plan", { planId });
 export const planFiles = (planId: number, index: number, limit = 500) =>
   invoke<{ files: string[]; truncated: boolean }>("plan_files", { planId, index, limit });
@@ -471,6 +479,8 @@ export interface LibraryInfo {
   /** "embedded" only means a signature block is present, not that it is valid. */
   signed: "embedded" | "none" | "unknown";
   usedBy: string[];
+  /** False when nobody looked, as for a system file. */
+  usedByChecked: boolean;
   ownerApp: string | null;
   hint: "system" | "installedApp" | "development" | "unknown";
 }
@@ -552,7 +562,7 @@ export interface DiskHistory {
 export const diskHistory = () => invoke<DiskHistory[]>("disk_history");
 
 /** Writes the content of a scanned folder as CSV; returns the number of rows. */
-export const exportScan = (id: number, path: string) => invoke<number>("export_scan", { id, path });
+export const exportScan = (scanId: number, id: number, path: string) => invoke<number>("export_scan", { scanId, id, path });
 
 // ── Memory ────────────────────────────────────────────────────────────────────
 

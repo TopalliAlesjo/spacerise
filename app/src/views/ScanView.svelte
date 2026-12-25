@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t, th, tn, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import Treemap from "../components/Treemap.svelte";
   import TypeBar from "../components/TypeBar.svelte";
   import * as api from "../lib/api";
@@ -106,7 +107,7 @@
       showChanges = false;
       open(id);
     } catch (e) {
-      changeError = api.errorMessage(e);
+      changeError = tb(api.errorMessage(e));
     }
   }
 
@@ -150,8 +151,8 @@
 
   const reveal = (node: api.NodeView) => showInFileManager(api.nodePath(node.id));
 
-  /** DLL files are shown but never offered for removal. */
-  const toVerify = (node: api.NodeView) => node.kind !== "dir" && needsVerify(node.name);
+  /** DLL files are shown but never offered for removal. A link to one is only a link. */
+  const toVerify = (node: api.NodeView) => node.kind === "file" && needsVerify(node.name);
 
   /** DLL files whose details are open in the list. */
   const detailed = new SvelteSet<number>();
@@ -230,6 +231,14 @@
   {/if}
 {/snippet}
 
+<PageStatus
+  running={scanState.status === "scanning"}
+  start={t("Scanning")}
+  end={scanState.status === "done" && scanState.summary
+    ? `${formatBytes(scanState.summary.root.size)} ${tn(scanState.summary.stats.files, "in {count} file", "in {count} files", { count: formatCount(scanState.summary.stats.files) })}`
+    : ""}
+/>
+
 {#if scanState.status === "scanning"}
   <section class="center">
     <div class="card progress">
@@ -263,7 +272,7 @@
     <div class="card progress">
       <Icon name="alert" size={28} />
       <h2>{t("The scan failed")}</h2>
-      <p class="muted">{tb(scanState.error)}</p>
+      <p class="muted" role="alert">{tb(scanState.error)}</p>
       <div class="row">
         <button class="btn" onclick={() => (ui.view = "overview")}>{t("Back")}</button>
         <button class="btn primary" onclick={() => startScan(scanState.path)}>{t("Try again")}</button>
@@ -293,7 +302,7 @@
             onclick={() => (showChanges = !showChanges)}
           >
             <Icon name="trend" size={14} />
-            {t(Math.abs(delta) < 1e6 ? "No real change since {when}" : "{delta} since {when}", { delta: formatSignedBytes(delta), when: formatAgo(summary.changes.since) })}
+            {t(Math.abs(delta) < 1e6 ? "No real change since the previous scan ({when})" : "{delta} since the previous scan ({when})", { delta: formatSignedBytes(delta), when: formatAgo(summary.changes.since) })}
           </button>
         {/if}
         {#if listing}
@@ -372,7 +381,7 @@
             {t("Items that could not be read: {before} in the earlier scan, {after} in this one. Part of the difference is only what each scan could see.", { before: formatCount(changes.unreadableBefore), after: formatCount(changes.unreadableAfter) })}
           </p>
         {/if}
-        {#if changeError}<p class="muted small-text">{changeError}</p>{/if}
+        {#if changeError}<p class="muted small-text" role="alert">{changeError}</p>{/if}
       </div>
     {/if}
 
@@ -444,7 +453,7 @@
           {#if searching}
             <ul aria-label={t("Search results")}>
               {#if searchError}
-                <li class="omitted muted">{tb(searchError)}</li>
+                <li class="omitted muted"><span role="alert">{tb(searchError)}</span></li>
               {:else if search && search.total === 0}
                 <li class="omitted muted">{t("Nothing in this scan is named like “{query}”.", { query: query.trim() })}</li>
               {/if}
@@ -473,7 +482,7 @@
                       <Icon name="reveal" size={14} />
                     </button>
                     {#if onRemove && !toVerify(hit)}
-                      <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: hit.name })} onclick={() => onRemove?.(hit.path)}>
+                      <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: hit.name })} disabled={preview.loading} onclick={() => onRemove?.(hit.path)}>
                         <Icon name="trash" size={14} />
                       </button>
                     {/if}
@@ -517,7 +526,7 @@
                     <Icon name="reveal" size={14} />
                   </button>
                   {#if onRemove && !toVerify(child)}
-                    <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: child.name })} onclick={() => remove(child)}>
+                    <button class="btn small ghost" title={t("Remove…")} aria-label={t("Remove {name}", { name: child.name })} disabled={preview.loading} onclick={() => remove(child)}>
                       <Icon name="trash" size={14} />
                     </button>
                   {/if}
@@ -535,7 +544,7 @@
         </div>
       </div>
     {:else if listError}
-      <p class="muted">{tb(listError)}</p>
+      <p class="muted" role="alert">{tb(listError)}</p>
     {/if}
   </section>
 {:else}
@@ -682,6 +691,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .headline {
@@ -945,6 +956,7 @@
   .header-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 

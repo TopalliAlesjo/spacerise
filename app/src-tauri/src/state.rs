@@ -1,8 +1,11 @@
 //! State shared between commands.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use spacerise_core::analyze::Analysis;
+use spacerise_core::finders::FoundFile;
+use spacerise_core::finders::duplicates::DuplicateGroup;
+use spacerise_core::finders::empty::EmptyFolder;
 use spacerise_core::scan::{CancelToken, ScanTree};
 use spacerise_core::snapshot::Changes;
 
@@ -11,10 +14,14 @@ use spacerise_core::snapshot::Changes;
 pub struct AppState {
     /// The most recent finished scan.
     pub scan: Mutex<Option<Arc<ScanTree>>>,
+    /// Which scan that is, for the UI to tell. Only changes while `scan` is locked.
+    scan_id: AtomicU64,
     /// What changed between that scan and an earlier one of the same folder.
     pub changes: Mutex<Option<Changes>>,
     /// The most recent Smart Clean analysis; items are referred to by their index.
-    pub analysis: Mutex<Option<Analysis>>,
+    pub analysis: Mutex<Option<crate::commands::clean::StoredAnalysis>>,
+    /// What the last search of each kind found, as it was then.
+    pub found: Mutex<Found>,
     /// The plan shown in the preview, waiting for confirmation.
     pub plan: Mutex<Option<crate::commands::clean::StoredPlan>>,
     /// The app whose uninstaller was started last, as it was before.
@@ -23,11 +30,24 @@ pub struct AppState {
     operation: Arc<Mutex<Option<Operation>>>,
 }
 
+/// Results of the finders. A review starts from these: the UI only says which paths.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub large: Arc<[FoundFile]>,
+    pub old: Arc<[FoundFile]>,
+    pub screenshots: Arc<[FoundFile]>,
+    pub empty: Arc<[EmptyFolder]>,
+    pub duplicates: Arc<[DuplicateGroup]>,
+}
+
 struct Operation {
     cancel: CancelToken,
     /// Whether it moves or deletes files, so that nothing but its own "Stop" may end it.
     changes_files: bool,
 }
+
+/// What a stopped operation answers. The UI knows it by exact match.
+pub const CANCELLED: &str = "cancelled";
 
 /// Why a command did not start. The UI translates it by exact match.
 pub const BUSY: &str =
@@ -58,6 +78,31 @@ impl AppState {
         lock(&self.scan)
             .clone()
             .ok_or_else(|| "No scan yet. Start a scan first.".to_string())
+    }
+
+    /// The current scan tree and its number.
+    pub fn numbered_tree(&self) -> Option<(u64, Arc<ScanTree>)> {
+        let scan = lock(&self.scan);
+        let tree = scan.clone()?;
+        Some((self.scan_id.load(Ordering::Relaxed), tree))
+    }
+
+    /// Makes `tree` the current scan and returns its number.
+    pub fn store_scan(&self, tree: Arc<ScanTree>, changes: Option<Changes>) -> u64 {
+        let mut scan = lock(&self.scan);
+        *scan = Some(tree);
+        *lock(&self.changes) = changes;
+        self.scan_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Keeps the results of an operation, unless it was stopped or another one took its place.
+    /// Neither can happen while `store` runs, so the UI and the engine agree on what is current.
+    pub fn finish<T>(&self, cancel: &CancelToken, store: impl FnOnce() -> T) -> Result<T, String> {
+        let _current = lock(&self.operation);
+        if cancel.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        Ok(store())
     }
 
     /// Registers a search, scan or other operation that only reads, cancelling the previous one.
@@ -132,6 +177,39 @@ mod tests {
         };
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(clean)).is_err());
         assert!(state.begin_operation().is_ok());
+    }
+
+    #[test]
+    fn results_of_a_stopped_or_replaced_search_are_not_kept() {
+        let state = AppState::default();
+        let mut kept = Vec::new();
+        let first = state.begin_operation().unwrap();
+        let second = state.begin_operation().unwrap();
+        assert!(state.finish(&first, || kept.push(1)).is_err());
+        assert!(state.finish(&second, || kept.push(2)).is_ok());
+        let third = state.begin_operation().unwrap();
+        state.cancel_operation();
+        assert_eq!(
+            state.finish(&third, || kept.push(3)),
+            Err(CANCELLED.to_string())
+        );
+        assert_eq!(kept, [2]);
+    }
+
+    #[test]
+    fn stopping_waits_for_results_being_kept() {
+        let state = AppState::default();
+        let search = state.begin_operation().unwrap();
+        std::thread::scope(|threads| {
+            let stored = state.finish(&search, || {
+                threads.spawn(|| state.cancel_operation());
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                // Still not stopped: whoever stops it finds the results in place.
+                assert!(!search.is_cancelled());
+            });
+            assert!(stored.is_ok());
+        });
+        assert!(search.is_cancelled());
     }
 
     #[test]

@@ -49,7 +49,7 @@ struct Found {
 }
 
 /// An app as Spotlight lists it: path, bundle id and last use.
-type Listed = (PathBuf, Option<String>, Option<i64>);
+pub(crate) type Listed = (PathBuf, Option<String>, Option<i64>);
 
 /// What Spotlight said about the apps on this computer.
 enum Index {
@@ -204,7 +204,7 @@ fn parse_date(text: &str) -> Option<i64> {
 /// Every app Spotlight knows. Only its index is read, so no folder asks for permission. `None`
 /// when it did not answer. An empty answer is one from an index that is off: macOS itself comes
 /// with apps.
-fn spotlight() -> Option<Vec<Listed>> {
+pub(crate) fn spotlight() -> Option<Vec<Listed>> {
     let out = crate::process::run(
         Path::new("/usr/bin/mdfind"),
         &[

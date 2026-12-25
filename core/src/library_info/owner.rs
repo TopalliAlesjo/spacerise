@@ -112,7 +112,11 @@ fn from_path(path: &Path) -> Owner {
         } else {
             Hint::Unknown
         },
-        root: name.is_some().then(|| parts[..=i].iter().collect()),
+        // A file directly in a folder of extensions or apps has no folder of its own there.
+        root: name
+            .as_ref()
+            .and_then(|_| parts.get(..=i))
+            .map(|folders| folders.iter().collect()),
         app: name,
     };
     let development = |name: Option<String>| Owner {
@@ -306,6 +310,23 @@ mod tests {
             Some("npm"),
             Development,
         );
+    }
+
+    #[test]
+    fn a_file_directly_in_an_extensions_folder() {
+        for (folder, app) in [
+            (".vscode", "Visual Studio Code"),
+            (".vscode-insiders", "Visual Studio Code"),
+            (".cursor", "Cursor"),
+        ] {
+            let path = format!("/h/me/{folder}/extensions/x.dll");
+            check(&path, Some(app), Hint::InstalledApp);
+            assert_eq!(from_path(Path::new(&path)).root, None);
+            let path = format!("/h/me/{folder}/extensions/a.b-1/bin/x.dll");
+            let root = format!("/h/me/{folder}/extensions/a.b-1");
+            check(&path, Some(app), Hint::InstalledApp);
+            assert_eq!(from_path(Path::new(&path)).root, Some(PathBuf::from(root)));
+        }
     }
 
     #[test]

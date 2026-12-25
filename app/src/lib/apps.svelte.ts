@@ -1,5 +1,6 @@
 // The installed applications. Kept here so the list is still there when the user comes back.
 import * as api from "./api";
+import { baseName } from "./format";
 import { cancelTask, runTask, whenFree, type Outcome } from "./tasks.svelte";
 
 export const appsState = $state({
@@ -47,6 +48,45 @@ export async function cancelApps() {
   appsState.loading = false;
   appsState.paused = true;
   await cancelTask();
+}
+
+/** The name an app has in the memory list: that of its bundle, which may not be the one shown. */
+const bundleName = (app: api.AppView) => (app.path ? baseName(app.path).replace(/\.app$/, "") : "");
+
+/** Only when the name says for sure which app it is: two copies share one. */
+export function canAskToQuit(app: api.AppView): boolean {
+  const name = bundleName(app);
+  return name !== "" && (appsState.apps ?? []).filter((a) => bundleName(a) === name).length === 1;
+}
+
+/** More than any computer runs: an app that uses little memory must be found too. */
+const EVERY_APP = 100_000;
+/** How long an app that agreed to quit may take to close. */
+const CLOSING_SECONDS = 20;
+
+/**
+ * Asks an app to quit, like choosing Quit in its menu, and waits for it to close. False when it
+ * stays open, for example because the user went back to unsaved work. Never forces it.
+ * `wanted` tells whether the user is still waiting: nothing more is asked once they are not.
+ */
+export async function quitAndWait(app: api.AppView, wanted: () => boolean): Promise<boolean> {
+  const name = bundleName(app);
+  const find = async () => (await api.memoryStatus(EVERY_APP)).apps.find((a) => a.name === name);
+  try {
+    const open = await find();
+    if (!wanted()) return false;
+    if (!open) return true;
+    if (!open.canQuit) return false;
+    await api.quitApplication(open);
+    for (let i = 0; i < CLOSING_SECONDS; i++) {
+      if (!wanted()) return false;
+      if (!(await find())) return true;
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+  } catch {
+    // It said no, or did not answer: the user is told that it is still open.
+  }
+  return false;
 }
 
 /** This app was uninstalled: take it off the list without measuring the others again. */

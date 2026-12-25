@@ -43,7 +43,7 @@
   <button class="btn small" disabled={changes.looking || historyOff} onclick={lookForChanges}>{changes.looking ? t("Looking…") : t("Look now")}</button>
 </div>
 
-{#if changes.error}<p class="error">{tb(changes.error)}</p>{/if}
+{#if changes.error}<p class="error" role="alert">{tb(changes.error)}</p>{/if}
 
 {#if historyOff}
   <EmptyState icon="history" heading={t("Scan history is off")} body={t("Turn it on in Settings to see what changes on this computer. Everything stays on it.")} />
@@ -76,7 +76,7 @@
 
 {#if folders.length > 0 && scanState.summary?.changes}
   <section class="card">
-    <h2>{t("Folders that grew since the scan {when}", { when: formatAgo(scanState.summary.changes.since) })}</h2>
+    <h2>{t("Folders that grew since the previous scan ({when})", { when: formatAgo(scanState.summary.changes.since) })}</h2>
     <ul>
       {#each folders as folder (folder.path)}
         <li>

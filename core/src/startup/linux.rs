@@ -158,8 +158,8 @@ pub(super) fn set_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
             std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
             let target = dir.join(item.key());
             let text = std::fs::read_to_string(source).map_err(|e| Error::io(source, e))?;
-            std::fs::write(&target, set_desktop_hidden(&text, !enabled))
-                .map_err(|e| Error::io(&target, e))
+            // The entry may be a link to a file that belongs to something else.
+            crate::atomic_file::replace(&target, &set_desktop_hidden(&text, !enabled))
         }
         StartupKind::SystemdService => {
             systemctl(&[if enabled { "enable" } else { "disable" }, item.key()]).map(|_| ())

@@ -3,11 +3,16 @@
 //! The package manager knows what belongs to a package, so Spacerise removes nothing: it opens
 //! the software centre, when there is one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::{AppEntry, Removal, clean_text, reasons};
 use crate::startup::parse_desktop_entry;
+
+/// Custom Flatpak installations are listed here.
+#[cfg(target_os = "linux")]
+pub(crate) const FLATPAK_CUSTOM: &str = "/etc/flatpak/installations.d";
 
 /// Menu entries are small text files.
 const MAX_ENTRY: u64 = 1 << 20;
@@ -29,6 +34,83 @@ struct Places {
     snap_root: PathBuf,
     /// Data of Snap apps (`~/snap`).
     snap_data: PathBuf,
+}
+
+/// Where Flatpak keeps the apps it installs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Flatpaks {
+    /// The installations (`<dir>/app/<id>`), also ones that do not exist.
+    pub folders: Vec<PathBuf>,
+    /// Whether these are all. If not, an app that is in none of them can still be installed.
+    pub complete: bool,
+}
+
+/// Every Flatpak installation: the usual two, those Flatpak is told to use, and custom ones (other
+/// disks) from the files in `custom`. `env` reads an environment variable.
+pub(crate) fn flatpak_installations(
+    home: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
+    custom: &Path,
+) -> Flatpaks {
+    let from_env = |name: &str| env(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let mut folders = vec![
+        PathBuf::from("/var/lib/flatpak"),
+        home.join(".local/share/flatpak"),
+    ];
+    folders.extend(from_env("XDG_DATA_HOME").map(|data| data.join("flatpak")));
+    folders.extend(from_env("FLATPAK_USER_DIR"));
+    let found = custom_installations(custom);
+    let complete = found.is_some();
+    folders.extend(found.into_iter().flatten());
+    let mut seen = HashSet::new();
+    folders.retain(|folder| seen.insert(folder.clone()));
+    Flatpaks { folders, complete }
+}
+
+/// The installations of `/etc/flatpak/installations.d/*.conf`. `None` when one cannot be read, or
+/// is on a disk that is not there now.
+fn custom_installations(dir: &Path) -> Option<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let file = entry.ok()?.path();
+        if file.extension().is_none_or(|x| x != "conf") {
+            continue;
+        }
+        let md = std::fs::metadata(&file).ok()?;
+        if !md.is_file() || md.len() > MAX_ENTRY {
+            return None;
+        }
+        found.extend(parse_installations(&std::fs::read_to_string(&file).ok()?)?);
+    }
+    let there = |folder: &PathBuf| std::fs::read_dir(folder).is_ok();
+    found.iter().all(there).then_some(found)
+}
+
+/// `Path=` of every `[Installation "name"]`. `None` when one has no usable path.
+fn parse_installations(text: &str) -> Option<Vec<PathBuf>> {
+    let mut found: Vec<Option<PathBuf>> = Vec::new();
+    let mut inside = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line.starts_with("[Installation ");
+            if inside {
+                found.push(None);
+            }
+        } else if inside
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "Path"
+        {
+            // A backslash starts an escape, which nobody needs in such a path.
+            let path = Some(value.trim()).filter(|p| p.starts_with('/') && !p.contains('\\'))?;
+            *found.last_mut()? = Some(path.into());
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// What the package manager says about a menu entry.
@@ -253,7 +335,10 @@ mod system {
 
     use rayon::prelude::*;
 
-    use super::{Package, Places, find, parse_dpkg_owners, parse_packages};
+    use super::{
+        FLATPAK_CUSTOM, Package, Places, find, flatpak_installations, parse_dpkg_owners,
+        parse_packages,
+    };
     use crate::apps::AppEntry;
     use crate::inspect::inspect_with;
     use crate::process::{find_program, run};
@@ -304,7 +389,8 @@ mod system {
                 "/usr/local/share/applications".into(),
                 user_data.join("applications"),
             ],
-            flatpak: vec!["/var/lib/flatpak".into(), user_data.join("flatpak")],
+            flatpak: flatpak_installations(&home, |v| std::env::var_os(v), FLATPAK_CUSTOM.as_ref())
+                .folders,
             flatpak_data: home.join(".var/app"),
             snap_menu: "/var/lib/snapd/desktop/applications".into(),
             snap_files: "/var/lib/snapd/snaps".into(),
@@ -472,6 +558,73 @@ mod tests {
                 .iter()
                 .all(|a| a.removal == Removal::None && a.reason.is_some())
         );
+    }
+
+    #[test]
+    fn every_flatpak_installation_is_known_or_the_list_is_not_complete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        let custom = t.join("installations.d");
+        let look = || {
+            let env = |name: &str| match name {
+                "XDG_DATA_HOME" => Some(t.join("data").into_os_string()),
+                "FLATPAK_USER_DIR" => Some(t.join("user").into_os_string()),
+                _ => None,
+            };
+            flatpak_installations(&t.join("home"), env, &custom)
+        };
+        let usual = [
+            PathBuf::from("/var/lib/flatpak"),
+            t.join("home/.local/share/flatpak"),
+            t.join("data/flatpak"),
+            t.join("user"),
+        ];
+        let found = look();
+        assert!(found.complete);
+        assert_eq!(found.folders, usual);
+        // The same folder twice, and paths that mean nothing.
+        let env = |name: &str| {
+            Some(
+                if name == "XDG_DATA_HOME" {
+                    "/h/.local/share"
+                } else {
+                    "x"
+                }
+                .into(),
+            )
+        };
+        let found = flatpak_installations(Path::new("/h"), env, &custom);
+        assert_eq!(found.folders.len(), 2);
+
+        let extra = t.join("extra");
+        std::fs::create_dir(&extra).unwrap();
+        let conf = format!(
+            "# Path=/no\n[Installation \"extra\"]\nDisplayName=x\n Path = {}\n[Other]\nPath=/no\n",
+            extra.display()
+        );
+        write(&custom.join("readme.txt"), "[Installation \"x\"]");
+        write(&custom.join("a.conf"), &conf);
+        let found = look();
+        assert!(found.complete);
+        assert_eq!(found.folders.last(), Some(&extra));
+        // Its disk is not there.
+        std::fs::remove_dir(&extra).unwrap();
+        assert!(!look().complete);
+        std::fs::create_dir(&extra).unwrap();
+        for bad in [
+            "[Installation \"x\"]\n",
+            "[Installation \"x\"]\nPath=here\n",
+        ] {
+            write(&custom.join("b.conf"), bad);
+            let found = look();
+            assert!(!found.complete, "{bad}");
+            assert_eq!(found.folders, usual);
+        }
+        std::fs::write(custom.join("b.conf"), b"\xff").unwrap();
+        assert!(!look().complete);
+        std::fs::remove_dir_all(&custom).unwrap();
+        std::fs::write(&custom, "not a folder").unwrap();
+        assert!(!look().complete);
     }
 
     #[test]

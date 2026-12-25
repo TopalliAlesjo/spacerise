@@ -9,7 +9,7 @@
 //! - **macOS**: folders named after a bundle id (`com.vendor.App`) in `~/Library/Containers`,
 //!   `Application Support`, `HTTPStorages`, `WebKit` and `Saved Application State`, compared
 //!   with the bundle ids of every installed app (Spotlight, the usual app folders and running
-//!   apps). Application Support folders named after an app (`Slack`) count only when nothing
+//!   apps); none when Spotlight does not answer. Application Support folders named after an app (`Slack`) count only when nothing
 //!   installed has a similar name and they were not used for 180 days.
 //! - **Windows**: folders in `%APPDATA%` and `%LOCALAPPDATA%` that match no installed program
 //!   (uninstall list, Program Files, Start menu, running programs, `PATH`) and were not used
@@ -286,12 +286,19 @@ const MACOS_SYSTEM_NAMES: &[&str] = &[
 ///
 /// Folders named after a bundle id are checked in Containers, Application Support,
 /// HTTPStorages, WebKit and Saved Application State; Application Support folders named after
-/// an app need [`NAME_MATCH_AGE_DAYS`] without use.
-pub fn macos_leftovers(library: &Path, installed: &Installed, now: i64) -> Vec<Leftover> {
+/// an app need [`NAME_MATCH_AGE_DAYS`] without use. `ids_known` is false when the ids in
+/// `installed` may not be all: then no folder is offered for its bundle id.
+pub fn macos_leftovers(
+    library: &Path,
+    installed: &Installed,
+    ids_known: bool,
+    now: i64,
+) -> Vec<Leftover> {
     let mut found = Vec::new();
     let skip_id = |id: &str| {
         let lower = id.to_ascii_lowercase();
-        lower.starts_with("com.apple.")
+        !ids_known
+            || lower.starts_with("com.apple.")
             || lower.starts_with("group.")
             || lower.starts_with("dev.spacerise.")
             || !is_reverse_dns(id)
@@ -342,9 +349,9 @@ pub fn macos_leftovers(library: &Path, installed: &Installed, now: i64) -> Vec<L
 #[cfg(target_os = "macos")]
 mod macos {
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
 
     use super::{Installed, Leftover, macos_leftovers};
+    use crate::apps::macos::{Listed, spotlight};
     use crate::property_list::read_dictionary;
 
     /// Reads an app bundle's ids and names into `installed`.
@@ -380,17 +387,9 @@ mod macos {
         }
     }
 
-    /// Every app Spotlight knows, plus the usual folders (in case Spotlight is off).
-    fn installed_apps(home: &Path) -> Vec<PathBuf> {
-        let mut apps = Vec::new();
-        if let Ok(out) = crate::process::run(
-            Path::new("/usr/bin/mdfind"),
-            &["kMDItemContentType == 'com.apple.application-bundle'"],
-            Duration::from_secs(30),
-        ) && out.success
-        {
-            apps.extend(out.stdout.lines().map(PathBuf::from));
-        }
+    /// Every app Spotlight knows, plus the usual folders (in case it does not know them all).
+    fn installed_apps(home: &Path, listed: &[Listed]) -> Vec<PathBuf> {
+        let mut apps: Vec<PathBuf> = listed.iter().map(|(path, ..)| path.clone()).collect();
         for dir in [
             PathBuf::from("/Applications"),
             home.join("Applications"),
@@ -408,12 +407,20 @@ mod macos {
     }
 
     pub(super) fn find() -> Vec<Leftover> {
-        let Some(home) = crate::paths::home_dir() else {
-            return Vec::new();
-        };
+        crate::paths::home_dir().map_or_else(Vec::new, |home| find_in(&home, spotlight()))
+    }
+
+    /// `index` is what Spotlight lists. Without it an app outside the usual folders would not be
+    /// seen, and its data would look left behind.
+    fn find_in(home: &Path, index: Option<Vec<Listed>>) -> Vec<Leftover> {
+        let ids_known = index.is_some();
+        let listed = index.unwrap_or_default();
         let mut installed = Installed::default();
-        for app in installed_apps(&home) {
+        for app in installed_apps(home, &listed) {
             add_bundle(&mut installed, &app);
+        }
+        for id in listed.iter().filter_map(|(_, id, _)| id.as_deref()) {
+            installed.add_id(id);
         }
         // Running programs, wherever they live, and their app bundles.
         for (name, exe) in super::running_programs() {
@@ -441,6 +448,7 @@ mod macos {
         macos_leftovers(
             &home.join("Library"),
             &installed,
+            ids_known,
             crate::analyze::now_secs(),
         )
     }
@@ -454,6 +462,22 @@ mod macos {
                 installed.add_name(&name);
             }
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn without_an_answer_from_spotlight_no_id_is_judged() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for id in ["zz.spacerise-gone.App", "zz.spacerise-kept.App"] {
+            std::fs::create_dir_all(home.join("Library/Containers").join(id)).unwrap();
+        }
+        let app = |id: &str| (home.join("Elsewhere/A.app"), Some(id.to_string()), None);
+        let index = vec![app("zz.spacerise-kept.App")];
+        let found = find_in(home, Some(index));
+        let names: Vec<&str> = found.iter().map(|l| l.app.as_str()).collect();
+        assert_eq!(names, ["zz.spacerise-gone.App"]);
+        assert!(find_in(home, None).is_empty());
     }
 
     #[cfg(test)]
@@ -786,8 +810,8 @@ mod windows {
 
 /// Flatpak (`~/.var/app/<id>`) and Snap (`~/snap/<name>`) data of apps that are no longer
 /// installed. `flatpak_installs` are the folders that hold installed Flatpak apps
-/// (`/var/lib/flatpak/app`, `~/.local/share/flatpak/app`); when none exists, Flatpak itself
-/// is not installed and nothing is offered. The same goes for `snap_root` (`/snap`).
+/// (`/var/lib/flatpak/app`, `~/.local/share/flatpak/app`, ...), all of them; when none exists,
+/// Flatpak itself is not installed and nothing is offered. The same goes for `snap_root` (`/snap`).
 pub fn linux_leftovers(
     var_app: &Path,
     flatpak_installs: &[PathBuf],
@@ -822,23 +846,24 @@ pub fn linux_leftovers(
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::{Leftover, linux_leftovers};
+    use crate::apps::linux::{FLATPAK_CUSTOM, flatpak_installations};
 
     pub(super) fn find() -> Vec<Leftover> {
         let Some(home) = crate::paths::home_dir() else {
             return Vec::new();
         };
-        let installs = [
-            PathBuf::from("/var/lib/flatpak/app"),
-            home.join(".local/share/flatpak/app"),
-        ];
+        let flatpak =
+            flatpak_installations(&home, |v| std::env::var_os(v), Path::new(FLATPAK_CUSTOM));
+        let installs: Vec<PathBuf> = flatpak.folders.iter().map(|f| f.join("app")).collect();
         linux_leftovers(
             &home.join(".var/app"),
-            &installs,
+            // An app can be in an installation that is not known: nothing can be judged.
+            if flatpak.complete { &installs } else { &[] },
             &home.join("snap"),
-            &PathBuf::from("/snap"),
+            Path::new("/snap"),
         )
     }
 }
@@ -934,7 +959,7 @@ mod tests {
         dir(&lib.join("Application Support/CrashReporter"));
         age(&lib.join("Application Support/CrashReporter"), 400);
 
-        let found = macos_leftovers(lib, &installed, now);
+        let found = macos_leftovers(lib, &installed, true, now);
         let mut apps = names(&found);
         apps.sort();
         assert_eq!(
@@ -948,6 +973,8 @@ mod tests {
         );
         let old_game = found.iter().find(|l| l.app == "Old Game").unwrap();
         assert_eq!(old_game.min_age_days, NAME_MATCH_AGE_DAYS);
+        let unsure = macos_leftovers(lib, &installed, false, now);
+        assert_eq!(names(&unsure), ["Old Game"]);
     }
 
     #[test]

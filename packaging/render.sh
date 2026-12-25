@@ -87,13 +87,18 @@ cp "$assets/$SETUP" "$out/Spacerise_windows_x64-setup.exe"
 cp "$assets/$APPIMAGE" "$out/Spacerise_linux_amd64.AppImage"
 cp "$assets/$DEB" "$out/Spacerise_linux_amd64.deb"
 
-# Checksums of every downloadable file.
-(
-  cd "$assets"
-  for f in *; do
-    [[ -f "$f" ]] && printf '%s  %s\n' "$(sha "$f")" "$f"
+# Checksums of every installer and archive, under both names. On a rerun the assets already hold
+# files made by this script: those are left out, so that no line is stale or repeated.
+{
+  for file in "$assets"/*; do
+    name="$(basename "$file")"
+    [[ -f "$file" && ! -e "$out/$name" && "$name" != SHA256SUMS.txt ]] || continue
+    printf '%s  %s\n' "$(sha "$file")" "$name"
   done
-) > "$out/SHA256SUMS.txt"
+  for file in "$out"/Spacerise_*; do
+    printf '%s  %s\n' "$(sha "$file")" "$(basename "$file")"
+  done
+} > "$out/SHA256SUMS.txt"
 
 echo "Rendered manifests in $out:"
 ls -1 "$out"

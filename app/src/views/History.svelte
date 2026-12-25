@@ -15,6 +15,7 @@
   import FreeNow from "../components/FreeNow.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import RestoreResult from "../components/RestoreResult.svelte";
 
   let error = $state("");
@@ -60,11 +61,33 @@
   /** Keeps the amounts in line when some entries have an Undo button. */
   const anyUndo = $derived(records.some((r) => r.restorable > 0));
 
-  /** The button goes away when nothing is left to put back: keep the keyboard on its entry. */
-  async function undo(id: string, summary: Element | null) {
-    await undoClean(id);
-    if (document.activeElement === document.body && summary instanceof HTMLElement) summary.focus();
-  }
+  // What screen readers are told: that an undo or a purge began, then how it went.
+  const restoring = $derived(Object.values(restores).some((r) => r.running));
+  const freeing = $derived(Object.values(purges).some((p) => p.running));
+  let last = $state<{ kind: "undo" | "purge"; id: string } | null>(null);
+  $effect(() => {
+    const undoing = Object.keys(restores).find((id) => restores[id].running);
+    const purging = Object.keys(purges).find((id) => purges[id].running);
+    if (undoing) last = { kind: "undo", id: undoing };
+    else if (purging) last = { kind: "purge", id: purging };
+  });
+  const outcome = $derived.by(() => {
+    if (last?.kind === "undo") {
+      const report = restores[last.id]?.report;
+      if (!report) return "";
+      return report.restored > 0
+        ? tn(report.restored, "{count} item is back where it was ({size}).", "{count} items are back where they were ({size}).", { count: formatCount(report.restored), size: formatBytes(report.bytes) })
+        : t("Nothing was put back.");
+    }
+    const report = last && purges[last.id]?.report;
+    if (!report) return "";
+    const stay = report.problems.length;
+    return [
+      report.deleted > 0 && `${t("{size} freed", { size: formatBytes(report.bytes) })}.`,
+      stay > 0 && tn(stay, "{count} item could not be deleted and is still in the Trash.", "{count} items could not be deleted and are still in the Trash.", { count: formatCount(stay) }),
+      report.deleted === 0 && stay === 0 && t("These items were no longer in the Trash."),
+    ].filter(Boolean).join(" ");
+  });
 
   function toggle(id: string) {
     if (open.has(id)) open.delete(id);
@@ -91,6 +114,8 @@
     <button aria-pressed={historyOptions.tab === "changes"} class:active={historyOptions.tab === "changes"} onclick={() => (historyOptions.tab = "changes")}>{t("What changed")}</button>
   </div>
 
+  <PageStatus running={restoring || freeing} start={restoring ? t("Putting the items back…") : t("Freeing the space…")} end={outcome} />
+
   {#if historyOptions.tab === "changes"}
     <Changes />
   {:else}
@@ -104,7 +129,7 @@
   {#if loading}
     <p class="muted">{t("Loading…")}</p>
   {:else if error}
-    <p class="error">{tb(error)}</p>
+    <p class="error" role="alert">{tb(error)}</p>
   {:else if records.length === 0}
     <EmptyState icon="history" heading={t("No cleans yet.")} body={t("After your first clean, you will find here what was removed and when.")} />
   {:else}
@@ -124,23 +149,23 @@
                 class="btn small undo"
                 aria-disabled={restores[record.id]?.running}
                 title={tn(record.restorable, "Puts {count} item back where it was", "Puts {count} items back where they were", { count: formatCount(record.restorable) })}
-                onclick={(e) => undo(record.id, e.currentTarget.previousElementSibling)}
+                onclick={() => undoClean(record.id)}
               >
                 <Icon name="undo" size={14} />
                 {t("Undo clean")}
               </button>
             {/if}
           </div>
-          {#if restores[record.id]}<div class="restore"><RestoreResult restore={restores[record.id]} /></div>{/if}
+          {#if restores[record.id]}<div class="restore"><RestoreResult restore={restores[record.id]} quiet /></div>{/if}
           {#if purges[record.id] || (open.has(record.id) && record.restorable > 0)}
-            <div class="restore"><FreeNow id={record.id} count={record.restorable} size={inTrash(record)} /></div>
+            <div class="restore"><FreeNow id={record.id} count={record.restorable} size={inTrash(record)} quiet /></div>
           {/if}
           {#if open.has(record.id)}
             {#if record.unfinished}<p class="muted small cut">{t("Spacerise stopped before this clean ended. This is what it had done until then.")}</p>{/if}
             <ul class="items">
               {#each record.results as r, j (j)}
                 <li>
-                  <span class="mono path">{shortPath(r.label, ui.home)}</span>
+                  <span class="mono path">{shortPath(r.path ? r.label : tb(r.label), ui.home)}</span>
                   <span class="muted small">{r.restored ? t("Put back") : r.partlyFreed > 0 ? t("Partly removed") : t(OUTCOME_LABEL[r.outcome.status] ?? r.outcome.status)}</span>
                   <span class="small">{formatBytes(r.partlyFreed || r.size)}</span>
                 </li>

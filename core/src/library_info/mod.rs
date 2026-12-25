@@ -57,6 +57,7 @@ pub enum Hint {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
     /// The file.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Bytes on disk.
     pub size: u64,
@@ -79,6 +80,9 @@ pub struct LibraryInfo {
     pub signed: Signed,
     /// Up to five programs or libraries near it that load it by name.
     pub used_by: Vec<String>,
+    /// Whether they were looked for: not for a system file, one that is only in the cloud or one
+    /// that is not a Windows program.
+    pub used_by_checked: bool,
     /// App, tool or project that owns the folder it is in, as far as the path tells.
     pub owner_app: Option<String>,
     /// What the location says.
@@ -109,6 +113,7 @@ pub fn inspect_library(path: &Path) -> Result<LibraryInfo> {
         architecture: None,
         signed: Signed::Unknown,
         used_by: Vec::new(),
+        used_by_checked: false,
         owner_app: owner.app,
         hint: owner.hint,
         path,
@@ -132,6 +137,7 @@ pub fn inspect_library(path: &Path) -> Result<LibraryInfo> {
     // Every program uses the system's libraries: a list of five would say nothing.
     if info.hint != Hint::System {
         info.used_by = used_by(&info.path, owner.root.as_deref());
+        info.used_by_checked = true;
     }
     Ok(info)
 }
@@ -275,6 +281,7 @@ mod tests {
         assert_eq!(info.architecture.as_deref(), Some("x64"));
         assert_eq!(info.signed, Signed::Embedded);
         assert_eq!(info.used_by, ["Paint.exe", "helper.dll"]);
+        assert!(info.used_by_checked);
         assert_eq!(info.owner_app.as_deref(), Some("Paint Studio"));
         assert_eq!(info.hint, Hint::InstalledApp);
         assert!(info.size > 0 && info.modified.is_some());
@@ -312,6 +319,7 @@ mod tests {
             assert_eq!(info.architecture, None);
             assert_eq!(info.signed, Signed::Unknown);
             assert!(info.description.is_none() && info.used_by.is_empty());
+            assert!(!info.used_by_checked);
         }
         assert!(inspect_library(dir.path()).is_err());
         assert!(inspect_library(&dir.path().join("missing.dll")).is_err());

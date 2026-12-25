@@ -14,9 +14,11 @@ pub struct DiskInfo {
     /// Volume name as reported by the OS (may be empty, or a device path on Linux).
     pub name: String,
     /// Where the volume is mounted.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub mount_point: PathBuf,
     /// Path to scan to see this volume's content. Differs from `mount_point` on macOS,
     /// where user data lives on the separate `/System/Volumes/Data` volume.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub scan_root: PathBuf,
     /// File system type (apfs, ntfs, ext4, ...).
     pub file_system: String,

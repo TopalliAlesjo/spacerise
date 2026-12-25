@@ -1,10 +1,12 @@
 <script lang="ts">
-  // Asked before a new scan or search stops the one that is running.
+  // Asked before a new scan or search, or an undo, stops the one that is running.
   import { t } from "../lib/i18n.svelte";
   import { tasks } from "../lib/tasks.svelte";
 
   let dialog = $state<HTMLDialogElement>();
   let start = false;
+  // Kept: closing clears the question while the dialog is still on screen.
+  const undo = tasks.waiting?.kind === "undo";
 
   $effect(() => {
     dialog?.showModal();
@@ -24,9 +26,23 @@
 
 <dialog bind:this={dialog} onclose={close} aria-labelledby="stop-title" aria-describedby="stop-text">
   <div class="sheet">
-    <h2 id="stop-title">{tasks.changing ? t("Wait a moment") : t("Start this search?")}</h2>
+    <h2 id="stop-title">{tasks.changing ? t("Wait a moment") : undo ? t("Undo this clean?") : t("Start this search?")}</h2>
     <p id="stop-text" role="status">
-      {#if tasks.changing === "clean"}
+      {#if undo}
+        {#if tasks.changing === "clean"}
+          {t("A clean is running. Undo this one when it ends.")}
+        {:else if tasks.changing === "restore"}
+          {t("Items are being put back. Undo this clean when that ends.")}
+        {:else if tasks.changing === "purge"}
+          {t("Space is being freed. Undo this clean when that ends.")}
+        {:else if tasks.running === "scan"}
+          {t("A scan is running. Undoing this clean stops it.")}
+        {:else if tasks.running}
+          {t("A search is running. Undoing this clean stops it.")}
+        {:else}
+          {t("Nothing else is running any more: you can undo.")}
+        {/if}
+      {:else if tasks.changing === "clean"}
         {t("A clean is running. Start this search when it ends.")}
       {:else if tasks.changing === "restore"}
         {t("Items are being put back. Start this search when it ends.")}
@@ -47,7 +63,7 @@
     <div class="actions">
       <button class="btn" onclick={() => dialog?.close()}>{tasks.changing ? t("Close") : tasks.running ? t("Let it finish") : t("Cancel")}</button>
       {#if !tasks.changing}
-        <button class="btn primary" onclick={confirm}>{tasks.running ? t("Stop it and start") : t("Start")}</button>
+        <button class="btn primary" onclick={confirm}>{undo ? (tasks.running ? t("Stop it and undo") : t("Undo clean")) : tasks.running ? t("Stop it and start") : t("Start")}</button>
       {/if}
     </div>
   </div>

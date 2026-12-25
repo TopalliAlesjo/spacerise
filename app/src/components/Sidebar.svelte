@@ -215,6 +215,12 @@
     }
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .working {
+      animation-duration: 3s;
+    }
+  }
+
   .footer {
     display: flex;
     flex-direction: column;

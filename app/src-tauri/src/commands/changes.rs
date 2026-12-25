@@ -9,7 +9,7 @@ use super::{CmdResult, err};
 /// Notes a new list of apps or startup programs, unless the user turned the history off. A
 /// failure must not cost the user the list itself.
 pub(super) fn note(record: impl FnOnce(&ChangeLog, i64) -> spacerise_core::Result<()>) {
-    if Settings::load().map_or(true, |s| s.keep_scan_history)
+    if Settings::keeps_history()
         && let Some(log) = ChangeLog::open_default()
         && let Err(e) = record(&log, now_secs())
     {

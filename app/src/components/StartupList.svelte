@@ -10,6 +10,7 @@
   // Programs that start by themselves: suggestions, an on/off switch per program
   // (reversible, never uninstalls), and "Stop now".
   import Icon from "./Icon.svelte";
+  import PageStatus from "./PageStatus.svelte";
   import { formatBytes } from "../lib/format";
 
   let error = $state("");
@@ -36,6 +37,7 @@
     if (confirmBulk) dialog?.showModal();
   });
 
+  const loading = $derived(items === null && !error);
   const suggested = $derived(items?.filter((i) => i.suggestion && i.enabled && i.canChange) ?? []);
   const safeSuggested = $derived(suggested.filter((i) => i.suggestion?.risk === "safe"));
   const toReview = $derived(suggested.length - safeSuggested.length);
@@ -120,7 +122,8 @@
 </script>
 
 {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
-{#if message}<p class="note" role="status"><Icon name="check" size={14} /> {message}</p>{/if}
+<PageStatus running={loading || message !== ""} start={loading ? t("Looking for programs that start by themselves…") : message} />
+{#if message}<p class="note"><Icon name="check" size={14} /> {message}</p>{/if}
 
 {#if items === null}
   <p class="muted">{t("Looking for programs that start by themselves…")}</p>

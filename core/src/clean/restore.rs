@@ -36,6 +36,7 @@ pub struct RestoreReport {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     /// Where it was, and is again if it was restored.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// What happened.
     pub status: RestoreStatus,

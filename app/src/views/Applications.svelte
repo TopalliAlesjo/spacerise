@@ -12,6 +12,8 @@
   const open = new SvelteSet<string>();
   /** The app whose uninstaller is running, or whose system page is open: its row says so. */
   let opened = $state<{ app: AppView; page: boolean } | null>(null);
+  /** The app that was just uninstalled, and what it left behind. */
+  let removed = $state<{ id: string; name: string; left: { count: number; size: number } | null; cleans: number } | null>(null);
 </script>
 
 <script lang="ts">
@@ -21,15 +23,17 @@
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
   import * as api from "../lib/api";
-  import { appGone, appsState, cancelApps, loadApps } from "../lib/apps.svelte";
+  import { appGone, appsState, cancelApps, canAskToQuit, loadApps, quitAndWait } from "../lib/apps.svelte";
   import { tasks } from "../lib/tasks.svelte";
   import { formatBytes, formatCount, formatDate, shortPath } from "../lib/format";
+  import { check as fullCheck } from "../lib/check.svelte";
   import { notice, openStartupPage, preview, revealLabel, reviewLeftBehind, reviewUninstall, showInFileManager, ui } from "../lib/app.svelte";
 
   const uid = $props.id();
 
-  // The engine runs one long task at a time: opening this page must not stop a scan.
-  const busy = $derived((tasks.running !== null && tasks.running !== "apps") || tasks.changing !== null);
+  // The engine runs one long task at a time: opening this page must not stop a scan, nor come
+  // between two steps of the check, which lists the applications itself.
+  const busy = $derived(fullCheck.running || (tasks.running !== null && tasks.running !== "apps") || tasks.changing !== null);
 
   $effect(() => {
     appsState.paused = false;
@@ -105,8 +109,41 @@
     if (dialog && !dialog.open) dialog.showModal();
   });
 
+  /** Spacerise asks the app to quit once; if it stays open, the user does it. */
+  let quitting = $state(false);
+  let stayedOpen = $state(false);
+  /** The list from before the app closed: until there is a new one, it still says "running". */
+  let listBeforeQuit = $state<api.AppView[] | null>(null);
+  const hasQuit = $derived(listBeforeQuit !== null && listBeforeQuit === appsState.apps);
+  // Closing the dialog, or leaving the page, ends the wait.
+  let attempt = 0;
+  $effect(() => () => void attempt++);
+  const offerQuit = $derived(asking !== null && mustQuit(asking) && !stayedOpen && canAskToQuit(asking));
+
+  function closed() {
+    attempt++;
+    askingId = null;
+  }
+
+  async function quitAndGoOn(app: api.AppView) {
+    const mine = ++attempt;
+    quitting = true;
+    const quit = await quitAndWait(app, () => mine === attempt);
+    if (mine !== attempt) return;
+    quitting = false;
+    stayedOpen = true;
+    // The list then says that it can go, and the dialog shows what to remove.
+    if (quit) {
+      listBeforeQuit = appsState.apps;
+      loadApps();
+    }
+  }
+
   function ask(app: api.AppView) {
     withData = false;
+    quitting = false;
+    stayedOpen = false;
+    listBeforeQuit = null;
     askingId = app.id;
   }
 
@@ -123,11 +160,12 @@
   function next() {
     if (!asking) return;
     if (!mustQuit(asking)) review();
+    else if (quitting) return;
+    else if (offerQuit) quitAndGoOn(asking);
     else if (!appsState.loading) loadApps();
   }
 
   let opening = $state("");
-  let removed = $state<{ id: string; name: string; left: { count: number; size: number } | null; cleans: number } | null>(null);
 
   async function start(app: api.AppView) {
     if (opening) return;
@@ -381,11 +419,21 @@
 {/snippet}
 
 {#if asking}
-  <dialog bind:this={dialog} onclose={() => (askingId = null)} aria-labelledby="uninstall-title">
+  <dialog bind:this={dialog} onclose={closed} aria-labelledby="uninstall-title">
     <div class="sheet">
       <h2 id="uninstall-title">{t("Uninstall {name}?", { name: asking.name })}</h2>
       {#if mustQuit(asking)}
-        <p class="warn" role="status"><Icon name="alert" size={14} /> <span>{t("{name} is open. Save your work and quit it, then check again.", { name: asking.name })}</span></p>
+        <p class="warn" role="status"><Icon name="alert" size={14} /> <span>
+            {quitting
+              ? t("Waiting for {name} to close. If it asks whether to save, answer in its window.", { name: asking.name })
+              : offerQuit
+                ? t("{name} is open. Spacerise can ask it to quit, like choosing Quit in its menu: if you have unsaved work, it asks you first.", { name: asking.name })
+                : appsState.loading
+                  ? t("Checking…")
+                  : hasQuit
+                    ? t("{name} is closed. Check again to go on.", { name: asking.name })
+                    : t("{name} is open. Save your work and quit it, then check again.", { name: asking.name })}
+          </span></p>
         {#if appsState.error}<p class="warn" role="alert">{t("Could not list the applications: {error}", { error: tb(appsState.error) })}</p>{/if}
       {:else if byOthers(asking)}
         {#if asking.running}
@@ -426,8 +474,8 @@
       <div class="actions">
         <button class="btn" onclick={() => dialog?.close()}>{t("Cancel")}</button>
         <!-- One button for both steps, so that the keyboard stays on it when the app was quit. -->
-        <button class="btn primary" aria-disabled={mustQuit(asking) && appsState.loading} onclick={next}>
-          {byOthers(asking) ? t("Uninstall") : !mustQuit(asking) ? t("Review…") : appsState.loading ? t("Checking…") : t("Check again")}
+        <button class="btn primary" aria-disabled={mustQuit(asking) && (quitting || appsState.loading)} onclick={next}>
+          {byOthers(asking) ? t("Uninstall") : !mustQuit(asking) ? t("Review…") : quitting ? t("Quitting…") : appsState.loading ? t("Checking…") : offerQuit ? t("Quit {name} and continue", { name: asking.name }) : t("Check again")}
         </button>
       </div>
     </div>
@@ -488,6 +536,12 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation-duration: 3s;
     }
   }
 

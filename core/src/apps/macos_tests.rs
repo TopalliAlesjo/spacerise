@@ -596,7 +596,12 @@ fn a_running_app_stays() {
     assert_eq!(plan.entries().len(), 2);
     {
         let _running = start(&app);
-        assert!(w.entry("Editor").running);
+        // The system lists a new program a moment after it starts.
+        let seen = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            w.entry("Editor").running
+        });
+        assert!(seen);
         assert_stays(&w, "Editor", reasons::RUNNING);
         // Started after the preview.
         let report = w.run(&plan, Mode::Trash);

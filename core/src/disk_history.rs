@@ -25,6 +25,7 @@ const MAX_DISKS: usize = 40;
 #[serde(rename_all = "camelCase")]
 pub struct DiskTrend {
     /// Where the disk is mounted.
+    #[serde(with = "crate::path_serde")]
     pub mount_point: PathBuf,
     /// Its title when it was last seen.
     pub label: String,

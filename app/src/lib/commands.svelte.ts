@@ -1,7 +1,7 @@
 // Everything the quick actions palette can do: open a page or start something harmless.
 // Nothing here removes files: the closest it gets is opening the page where that is reviewed.
 import { open } from "@tauri-apps/plugin-dialog";
-import { exportFolder, notice, openChanges, openStartupPage, openTrash, PAGES, scanState, setTheme, startScan, ui, type View } from "./app.svelte";
+import { exportFolder, notice, openChanges, openCleans, openStartupPage, openTrash, PAGES, scanState, setTheme, startScan, ui, type View } from "./app.svelte";
 import * as api from "./api";
 import { startCheck } from "./check.svelte";
 import { cleanState, runAnalysis } from "./clean.svelte";
@@ -103,7 +103,7 @@ export function commands(): Command[] {
       run: openStartupPage,
     },
     { id: "changes", label: "What changed on this computer", icon: "trend", words: "installed updated removed apps grew new recent novita installate aggiornate rimosse cresciute recenti cambiato", run: openChanges },
-    { id: "undo", label: "Undo a clean", icon: "undo", words: "restore put back history recover ripristinare ripristina recuperare recupera annullare cronologia", run: () => (ui.view = "history") },
+    { id: "undo", label: "Undo a clean", icon: "undo", words: "restore put back history recover ripristinare ripristina recuperare recupera annullare cronologia", run: openCleans },
     scanState.status === "done" && { id: "export", label: "Export the space map as CSV…", icon: "export", words: "excel spreadsheet save table foglio salva tabella", run: exportCurrent },
     { id: "trash", label: "Open Trash", icon: "trash", words: "bin recycle empty cestino svuotare svuota", run: openTrash },
     { id: "theme-light", label: "Light theme", icon: "sun", words: "appearance white aspetto bianco", run: () => setTheme("light") },

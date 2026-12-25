@@ -1,8 +1,10 @@
 <script lang="ts">
   // Asked before what a clean moved to the Trash is deleted for good.
+  import Icon from "./Icon.svelte";
   import { t, tn } from "../lib/i18n.svelte";
   import { purgeClean, purging } from "../lib/app.svelte";
   import { formatBytes, formatCount } from "../lib/format";
+  import { tasks } from "../lib/tasks.svelte";
 
   let dialog = $state<HTMLDialogElement>();
   let cancel = $state<HTMLButtonElement>();
@@ -38,6 +40,9 @@
           { count: formatCount(purging.ask.count) },
         )}
       </p>
+      {#if tasks.running}
+        <p class="warn"><Icon name="alert" size={14} /> {tasks.running === "scan" ? t("A scan is running. Going on here stops it.") : t("A search is running. Going on here stops it.")}</p>
+      {/if}
       <div class="actions">
         <button class="btn" bind:this={cancel} onclick={() => dialog?.close()}>{t("Cancel")}</button>
         <button class="btn danger" onclick={confirm}>{t("Delete permanently")}</button>
@@ -70,6 +75,17 @@
 
   p {
     margin: 0;
+  }
+
+  .warn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--review-soft);
+    color: var(--review);
+    font-size: 13px;
   }
 
   .actions {

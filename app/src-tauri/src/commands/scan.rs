@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use spacerise_core::Error;
+use spacerise_core::path_serde::JsonPath;
 use spacerise_core::scan::{
     IssueKind, NodeId, NodeKind, NodeView, ScanOptions, ScanProgress, ScanStats, ScanTree, scan,
 };
@@ -20,7 +21,10 @@ use crate::state::{AppState, lock};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanSummary {
+    /// Which scan this is: node ids only mean something within one.
+    scan_id: u64,
     root: NodeView,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     root_path: PathBuf,
     stats: ScanStats,
     permission_denied: usize,
@@ -28,8 +32,9 @@ pub struct ScanSummary {
     changes: Option<Changes>,
 }
 
-fn summary(tree: &ScanTree, changes: Option<Changes>) -> CmdResult<ScanSummary> {
+fn summary(scan_id: u64, tree: &ScanTree, changes: Option<Changes>) -> CmdResult<ScanSummary> {
     Ok(ScanSummary {
+        scan_id,
         changes,
         root: tree.view(NodeId::ROOT).ok_or("empty scan")?,
         root_path: tree.root_path().to_path_buf(),
@@ -47,12 +52,12 @@ fn summary(tree: &ScanTree, changes: Option<Changes>) -> CmdResult<ScanSummary> 
 #[tauri::command]
 pub async fn start_scan(
     state: State<'_, AppState>,
-    path: PathBuf,
+    path: JsonPath,
     cross_filesystems: bool,
     on_progress: Channel<ScanProgress>,
 ) -> CmdResult<ScanSummary> {
     let cancel = state.begin_operation()?;
-    let mut options = ScanOptions::new(path);
+    let mut options = ScanOptions::new(path.0);
     options.cross_filesystems = cross_filesystems;
     let worker_cancel = cancel.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -60,7 +65,7 @@ pub async fn start_scan(
             // A closed channel only means the window went away; keep scanning.
             let _ = on_progress.send(p.clone());
         })?;
-        let keep = Settings::load().map_or(true, |s| s.keep_scan_history);
+        let keep = Settings::keeps_history();
         let changes = keep
             .then(|| snapshot::record_scan(&tree, unix_now()))
             .flatten();
@@ -70,10 +75,11 @@ pub async fn start_scan(
     .map_err(err)?;
     match result {
         Ok((tree, changes)) => {
-            let out = summary(&tree, changes.clone())?;
-            *lock(&state.scan) = Some(Arc::new(tree));
-            *lock(&state.changes) = changes;
-            Ok(out)
+            let tree = Arc::new(tree);
+            let id = state.finish(&cancel, || {
+                state.store_scan(Arc::clone(&tree), changes.clone())
+            })?;
+            summary(id, &tree, changes)
         }
         Err(Error::Cancelled) => Err("cancelled".into()),
         Err(e) => Err(err(e)),
@@ -89,9 +95,9 @@ pub fn cancel_operation(state: State<'_, AppState>) {
 /// Summary of the last finished scan, if any (used when the window reloads).
 #[tauri::command]
 pub fn current_scan(state: State<'_, AppState>) -> Option<ScanSummary> {
-    let tree = lock(&state.scan).clone()?;
+    let (id, tree) = state.numbered_tree()?;
     let changes = lock(&state.changes).clone();
-    summary(&tree, changes).ok()
+    summary(id, &tree, changes).ok()
 }
 
 fn unix_now() -> i64 {
@@ -116,6 +122,7 @@ pub struct SearchResult {
     #[serde(flatten)]
     view: NodeView,
     parent: Option<NodeId>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     path: PathBuf,
 }
 
@@ -150,16 +157,23 @@ pub async fn search_scan(
 
 /// The node of the current scan at `path`, if it is there.
 #[tauri::command]
-pub fn find_node(state: State<'_, AppState>, path: PathBuf) -> CmdResult<Option<NodeId>> {
+pub fn find_node(state: State<'_, AppState>, path: JsonPath) -> CmdResult<Option<NodeId>> {
     let tree = state.tree()?;
-    Ok(tree.find(&path).filter(|id| !tree.is_removed(*id)))
+    Ok(tree.find(&path.0).filter(|id| !tree.is_removed(*id)))
 }
 
 /// Writes what is inside a node, three levels deep, to a CSV file chosen in the save dialog.
-/// Returns the number of rows.
+/// Returns the number of rows. Refused when `scan_id` is not the current scan.
 #[tauri::command]
-pub async fn export_scan(state: State<'_, AppState>, id: NodeId, path: PathBuf) -> CmdResult<u64> {
-    let tree = state.tree()?;
+pub async fn export_scan(
+    state: State<'_, AppState>,
+    scan_id: u64,
+    id: NodeId,
+    path: PathBuf,
+) -> CmdResult<u64> {
+    let Some((_, tree)) = state.numbered_tree().filter(|(now, _)| *now == scan_id) else {
+        return Err("Another scan took the place of this one. Export again.".into());
+    };
     tauri::async_runtime::spawn_blocking(move || {
         spacerise_core::export::export_scan(&tree, id, &path)
     })
@@ -174,6 +188,7 @@ pub async fn export_scan(state: State<'_, AppState>, id: NodeId, path: PathBuf) 
 pub struct NodeDetail {
     #[serde(flatten)]
     view: NodeView,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     path: PathBuf,
 }
 
@@ -225,10 +240,10 @@ pub fn list_children(state: State<'_, AppState>, id: NodeId, limit: usize) -> Cm
 
 /// Full path of a node.
 #[tauri::command]
-pub fn node_path(state: State<'_, AppState>, id: NodeId) -> CmdResult<PathBuf> {
+pub fn node_path(state: State<'_, AppState>, id: NodeId) -> CmdResult<JsonPath> {
     let tree = state.tree()?;
     tree.get(id).ok_or("unknown node")?;
-    Ok(tree.path(id))
+    Ok(JsonPath(tree.path(id)))
 }
 
 /// Node of the treemap: a real node, or a bucket of small siblings (`id = null`).

@@ -89,10 +89,38 @@ struct JsonOutput<'a> {
     /// Whether this deletes for good instead of using the trash.
     permanent: bool,
     /// Paths given to `remove` that do not exist or cannot be read.
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     missing: &'a [PathBuf],
+    /// Categories that could not be checked, such as Docker when it is not running.
+    errors: &'a [RuleError],
     /// DLLs, drivers and folders that hold some: never cleaned, for the user to check.
     to_verify: &'a [verify::Row],
     report: Option<&'a CleanReport>,
+}
+
+/// A cleaning rule that could not find out what there is to clean.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RuleError {
+    rule_id: String,
+    name: String,
+    error: String,
+}
+
+/// What was asked for and cannot be cleaned, known before there is a plan.
+#[derive(Default)]
+pub(super) struct Problems<'a> {
+    missing: &'a [PathBuf],
+    errors: &'a [RuleError],
+    /// Whether the user chose the categories, so that an error in one is a failure.
+    requested: bool,
+}
+
+impl Problems<'_> {
+    /// Whether it is a failure when nothing can be cleaned.
+    fn fail(&self) -> bool {
+        !self.missing.is_empty() || (self.requested && !self.errors.is_empty())
+    }
 }
 
 pub fn run_clean(args: &CleanArgs, json: bool) -> Result<ExitCode> {
@@ -110,19 +138,33 @@ pub fn run_clean(args: &CleanArgs, json: bool) -> Result<ExitCode> {
         .cloned()
         .partition(|i| i.risk <= max_risk && (!i.permanent || args.safety.permanent));
     let to_verify = verify::from_analysis(&analysis);
+    let errors: Vec<RuleError> = analysis
+        .findings
+        .iter()
+        .filter_map(|f| {
+            Some(RuleError {
+                rule_id: f.rule.id.clone(),
+                name: f.rule.name.clone(),
+                error: f.error.clone()?,
+            })
+        })
+        .collect();
+    let problems = Problems {
+        missing: &[],
+        errors: &errors,
+        requested: !args.analyze.categories.is_empty(),
+    };
     if !json {
+        for error in &errors {
+            outln!("{}: {}", safe(&error.name), safe(&error.error));
+        }
         if chosen.is_empty() && left_out.is_empty() {
-            for finding in &analysis.findings {
-                if let Some(error) = &finding.error {
-                    outln!("{}: {}", safe(&finding.rule.name), safe(error));
-                }
-            }
             print_nothing_found(&analysis);
             if !to_verify.is_empty() {
                 outln!();
             }
             verify::print_section(&to_verify, args.analyze.all);
-            return Ok(ExitCode::SUCCESS);
+            return Ok(exit_code(problems.fail()));
         }
         print_left_out(
             &left_out,
@@ -135,7 +177,7 @@ pub fn run_clean(args: &CleanArgs, json: bool) -> Result<ExitCode> {
     run_plan(
         Request {
             items: chosen,
-            missing: &[],
+            problems,
             to_verify,
             all,
             origin: Origin::Rule,
@@ -223,7 +265,10 @@ pub fn run_remove(args: &RemoveArgs, json: bool) -> Result<ExitCode> {
     run_plan(
         Request {
             items,
-            missing: &missing,
+            problems: Problems {
+                missing: &missing,
+                ..Problems::default()
+            },
             to_verify: Vec::new(),
             all: true,
             origin: Origin::User,
@@ -236,7 +281,7 @@ pub fn run_remove(args: &RemoveArgs, json: bool) -> Result<ExitCode> {
 /// What `clean` or `remove` wants to clean, and what it already knows it will not.
 struct Request<'a> {
     items: Vec<Item>,
-    missing: &'a [PathBuf],
+    problems: Problems<'a>,
     /// Found by the analysis; what the plan refuses for the same reason is added.
     to_verify: Vec<verify::Row>,
     /// Whether to list everything to verify, however long.
@@ -279,7 +324,7 @@ fn resolve_paths(given: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
 fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCode> {
     let Request {
         items,
-        missing,
+        problems,
         to_verify,
         all,
         origin,
@@ -289,14 +334,14 @@ fn run_plan(request: Request, safety: &SafetyArgs, json: bool) -> Result<ExitCod
     if safety.force {
         plan.force(&guard);
     }
-    run_prepared(plan, &guard, missing, to_verify, all, safety, json)
+    run_prepared(plan, &guard, &problems, to_verify, all, safety, json)
 }
 
 /// Shows a plan, asks, and carries it out.
 pub(super) fn run_prepared(
     plan: CleanPlan,
     guard: &SafetyGuard,
-    missing: &[PathBuf],
+    problems: &Problems,
     mut to_verify: Vec<verify::Row>,
     all: bool,
     safety: &SafetyArgs,
@@ -309,7 +354,8 @@ pub(super) fn run_prepared(
             plan: summary.clone(),
             dry_run: safety.dry_run,
             permanent: safety.permanent,
-            missing,
+            missing: problems.missing,
+            errors: problems.errors,
             to_verify: &to_verify,
             report,
         })
@@ -327,7 +373,7 @@ pub(super) fn run_prepared(
             outln!("Nothing to clean.");
         }
         // Fine when there was nothing to do, a failure when nothing asked for can be done.
-        let failed = !plan.refused().is_empty() || !missing.is_empty();
+        let failed = !plan.refused().is_empty() || problems.fail();
         return Ok(exit_code(failed));
     }
     if safety.dry_run {

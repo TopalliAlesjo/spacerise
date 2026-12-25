@@ -7,6 +7,7 @@ use serde::Serialize;
 use spacerise_core::analyze::now_secs;
 use spacerise_core::disk_history::{DiskHistory, DiskTrend};
 use spacerise_core::disks::DiskInfo;
+use spacerise_core::path_serde::JsonPath;
 use spacerise_core::permissions::{AccessStatus, FULL_DISK_ACCESS_SETTINGS_URL};
 use spacerise_core::settings::Settings;
 use spacerise_core::{EngineInfo, paths};
@@ -25,7 +26,7 @@ pub fn engine_info() -> EngineInfo {
 pub async fn list_disks() -> CmdResult<Vec<DiskInfo>> {
     tauri::async_runtime::spawn_blocking(|| {
         let disks = spacerise_core::disks::list_disks();
-        if Settings::load().map_or(true, |s| s.keep_scan_history)
+        if Settings::keeps_history()
             && let Some(history) = DiskHistory::open_default()
             && let Err(e) = history.record(&disks, now_secs())
         {
@@ -51,8 +52,11 @@ pub async fn disk_history() -> CmdResult<Vec<DiskTrend>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserFolders {
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     home: Option<PathBuf>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     downloads: Option<PathBuf>,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     desktop: Option<PathBuf>,
 }
 
@@ -91,7 +95,8 @@ pub fn open_full_disk_access_settings() -> CmdResult<()> {
 
 /// Shows a file or folder in Finder / Explorer / the file manager.
 #[tauri::command]
-pub fn reveal_path(path: PathBuf) -> CmdResult<()> {
+pub fn reveal_path(path: JsonPath) -> CmdResult<()> {
+    let JsonPath(path) = path;
     if !path.exists() && std::fs::symlink_metadata(&path).is_err() {
         return Err(format!("{} no longer exists", path.display()));
     }

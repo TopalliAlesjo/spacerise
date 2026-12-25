@@ -45,7 +45,9 @@
   let showRefused = $state(untrack(() => plan.entries.length === 0));
   let showVerify = $state(untrack(() => plan.entries.length === 0));
 
-  const needsConfirm = $derived(mode === "permanent" || view.permanentBytes > 0);
+  /** Asked of the entries: a trash of empty folders takes no space, but emptying it is permanent. */
+  const hasPermanent = $derived(view.entries.some((e) => e.permanent));
+  const needsConfirm = $derived(mode === "permanent" || hasPermanent);
   /** The word to type for permanent deletion, in the interface language ("DELETE" always works). */
   const confirmWord = $derived(t("DELETE"));
   const confirmed = $derived(["DELETE", confirmWord].includes(typed.trim().toUpperCase()));
@@ -119,11 +121,18 @@
   /** Freed for good, including what a deletion removed before it had to stop. */
   const freed = $derived(deleted.size + (report?.results ?? []).reduce((sum, r) => sum + r.partlyFreed, 0));
   /** The question is only skipped when forced items go to the trash (recoverable). */
-  const canSkipQuestion = $derived(mode === "trash" && view.permanentBytes === 0);
+  const canSkipQuestion = $derived(mode === "trash" && !hasPermanent);
 
   function requestForce() {
     if (forceWithoutAsking && canSkipQuestion) forceAndClean();
     else askConfirm = true;
+  }
+
+  /** The engine has nothing to stop while the forced items are checked: they are not cleaned then. */
+  let stopped = false;
+  function stop() {
+    stopped = true;
+    api.cancelOperation();
   }
 
   async function forceAndClean() {
@@ -135,10 +144,17 @@
     }
     error = "";
     running = true;
+    stopped = false;
     try {
       forcedPlan = await api.forcePlan(view.planId);
+      // The entries have new numbers.
+      files = {};
     } catch (e) {
       error = api.errorMessage(e);
+      running = false;
+      return;
+    }
+    if (stopped) {
       running = false;
       return;
     }
@@ -152,9 +168,12 @@
       return;
     }
     files[entry.index] = "loading";
+    const { planId } = view;
     try {
-      files[entry.index] = await api.planFiles(view.planId, entry.index, 500);
+      const found = await api.planFiles(planId, entry.index, 500);
+      if (planId === view.planId) files[entry.index] = found;
     } catch (e) {
+      if (planId !== view.planId) return;
       error = api.errorMessage(e);
       delete files[entry.index];
     }
@@ -209,10 +228,10 @@
           {#if mode === "permanent"}
             {@html th("Cleaning would delete <strong>{size}</strong> permanently and free that space.", { size: formatBytes(view.totalBytes) })}
           {:else}
-            {#if view.trashBytes > 0 || view.permanentBytes === 0}
+            {#if view.trashBytes > 0 || !hasPermanent}
               {@html th("Cleaning would move <strong>{size}</strong> to the Trash.", { size: formatBytes(view.trashBytes) })}
             {/if}
-            {#if view.permanentBytes > 0}
+            {#if hasPermanent}
               {@html th(confirmed ? "<strong>{size}</strong> would be deleted permanently." : "<strong>{size}</strong> of permanent actions would be skipped.", { size: formatBytes(view.permanentBytes) })}
             {/if}
           {/if}
@@ -243,7 +262,7 @@
           {:else}
             <p>{t("The space is freed when you empty the Trash. Until then you can restore the items.")}</p>
           {/if}
-          {#if freed > 0}
+          {#if freed > 0 && !allFreed}
             <p>{t("Another {size} was deleted permanently, so that space is already free.", { size: formatBytes(freed) })}</p>
           {/if}
         {/if}
@@ -292,7 +311,7 @@
         {#each view.entries as entry (entry.index)}
           <li>
             <div class="row">
-              <span class="mono path" title={entry.label}>{label(entry)}</span>
+              <span class="mono path" title={entry.action.type === "delete" ? entry.label : tb(entry.label)}>{label(entry)}</span>
               {#if entry.forced}<span class="badge caution">{t("cleaned anyway")}</span>{/if}
               {#if entry.permanent}<span class="badge caution">{t("permanent")}</span>{/if}
               <span class="size">{formatBytes(entry.size)}</span>
@@ -328,7 +347,7 @@
               <li>
                 <div class="row">
                   {#if !r.overridable}<span class="lock" title={t("Always protected")}><Icon name="lock" size={13} /></span>{/if}
-                  <span class="mono path" title={r.label}>{shortPath(r.label, ui.home)}</span>
+                  <span class="mono path" title={r.path ? r.label : tb(r.label)}>{shortPath(r.path ? r.label : tb(r.label), ui.home)}</span>
                 </div>
                 <span class="muted small">{tb(r.message)}</span>
               </li>
@@ -379,7 +398,7 @@
         </fieldset>
       {/if}
 
-      {#if view.permanentBytes > 0}
+      {#if hasPermanent}
         <p class="warn"><Icon name="alert" size={14} /> {t("{size} are permanent actions (Docker, emptying the trash) and never go to the trash.", { size: formatBytes(view.permanentBytes) })}{mode === "trash" ? " " + t("They are skipped unless you type {word} below.", { word: confirmWord }) : ""}</p>
       {/if}
       {#if needsConfirm}
@@ -395,7 +414,7 @@
         {#if running}
           <div class="progress">
             <div class="track"><div class="fill" style:width="{progress ? (progress.done / Math.max(1, progress.total)) * 100 : 0}%"></div></div>
-            <span class="muted small mono">{progress?.current ? shortPath(progress.current, ui.home) : t("Starting…")}</span>
+            <span class="muted small mono">{progress?.current ? tb(shortPath(progress.current, ui.home)) : t("Starting…")}</span>
           </div>
         {/if}
         {#if error || notice.error}<p class="error" role="alert">{tb(error || notice.error)}</p>{/if}
@@ -405,7 +424,7 @@
             <button class="quiet" onclick={() => run("dryRun")} disabled={running}>{t("Try it without changing anything")}</button>
           {/if}
           {#if running}
-            <button class="btn" onclick={() => api.cancelOperation()}>{t("Stop")}</button>
+            <button class="btn" onclick={stop}>{t("Stop")}</button>
           {/if}
           <button class="btn" onclick={() => dialog?.close()} disabled={running}>{onlyReasons ? t("Close") : t("Cancel")}</button>
           {#if !onlyReasons}
@@ -436,8 +455,15 @@
         )}
         {#if mode === "permanent"}
           <strong class="danger-text">{t("Everything in this review will be deleted permanently, with no way to restore it.")}</strong>
-        {:else}
+        {:else if !hasPermanent}
           {t("Everything in this review will be moved to the Trash, so you can still restore it.")}
+        {:else}
+          {#if confirmed}
+            <strong class="danger-text">{t("{size} are permanent actions (Docker, emptying the trash): they cannot be undone.", { size: formatBytes(view.permanentBytes) })}</strong>
+          {:else}
+            {@html th("<strong>{size}</strong> of permanent actions would be skipped.", { size: formatBytes(view.permanentBytes) })}
+          {/if}
+          {t("Everything else in this review will be moved to the Trash, so you can still restore it.")}
         {/if}
       </p>
       {#if canSkipQuestion}
@@ -447,7 +473,7 @@
         <button class="btn" bind:this={cancelForce} onclick={() => confirmDialog?.close()}>{t("Cancel")}</button>
         <button class="btn danger" onclick={forceAndClean}>
           <Icon name="trash" size={16} />
-          {mode === "permanent" ? t("Delete permanently anyway") : t("Move to Trash anyway")}
+          {mode === "permanent" ? t("Delete permanently anyway") : needsConfirm && confirmed ? t("Clean anyway") : t("Move to Trash anyway")}
         </button>
       </div>
     </div>

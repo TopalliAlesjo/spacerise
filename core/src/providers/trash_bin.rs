@@ -4,15 +4,21 @@
 //! Every function takes the trash locations (see [`locations`]), so tests never reach the
 //! real trash. With no location there is no trash.
 
-use std::path::PathBuf;
+#[cfg(not(windows))]
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use crate::delete::{Cause, Failure};
 #[cfg(not(windows))]
 use crate::delete::{StopAt, remove};
-use crate::inspect::{Contents, inspect};
+use crate::inspect::{Contents, Verify, inspect, needs_verification};
 use crate::safety::{Origin, Refusal, check_contents};
 use crate::scan::CancelToken;
 use crate::{Error, Result};
+
+/// Notes about trashed items are small text files.
+#[cfg(not(windows))]
+const MAX_NOTE: u64 = 1 << 20;
 
 /// What is in the trash.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,6 +47,74 @@ pub fn locations() -> Vec<PathBuf> {
             .map(|b| b.data_dir().to_path_buf())
             .unwrap_or_else(|| home.join(".local/share"));
         vec![data.join("Trash/files"), data.join("Trash/info")]
+    }
+}
+
+/// What a trashed file was called before, when it was a DLL or driver and its name in the trash no
+/// longer says so: Linux makes a second `codec.dll` into `codec.dll.2`, and keeps the path it had
+/// in a note. Without a readable note the number alone is left out.
+#[cfg(not(windows))]
+fn hidden_library(item: &Path) -> Option<PathBuf> {
+    let (files, name) = (item.parent()?, item.file_name()?);
+    let is_file = || std::fs::symlink_metadata(item).is_ok_and(|m| !m.is_dir() && !m.is_symlink());
+    if files.file_name()? != "files" || needs_verification(name) || !is_file() {
+        return None;
+    }
+    let original = original_path(&note_of(files, name)?).or_else(|| {
+        let numbered = Path::new(name);
+        let number = numbered.extension()?.as_encoded_bytes();
+        let stem = numbered.file_stem()?;
+        number
+            .iter()
+            .all(u8::is_ascii_digit)
+            .then(|| item.with_file_name(stem))
+    })?;
+    needs_verification(original.file_name()?).then_some(original)
+}
+
+/// The note Linux keeps for an item of a `files` folder.
+#[cfg(not(windows))]
+fn note_of(files: &Path, name: &OsStr) -> Option<PathBuf> {
+    let mut info = name.to_owned();
+    info.push(".trashinfo");
+    Some(files.parent()?.join("info").join(info))
+}
+
+/// The path in a note: the first `Path=` counts, percent-encoded.
+#[cfg(not(windows))]
+fn original_path(note: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStringExt;
+    if !std::fs::symlink_metadata(note).ok()?.is_file() {
+        return None;
+    }
+    let mut text = Vec::new();
+    let file = std::fs::File::open(note).ok()?;
+    file.take(MAX_NOTE).read_to_end(&mut text).ok()?;
+    let value = text.split(|b| *b == b'\n').find_map(|line| {
+        let equals = line.iter().position(|b| *b == b'=')?;
+        (line[..equals].trim_ascii() == b"Path").then(|| line[equals + 1..].trim_ascii())
+    })?;
+    let mut name = Vec::with_capacity(value.len());
+    let mut at = 0;
+    while let Some(&byte) = value.get(at) {
+        let digit = |at: usize| char::from(*value.get(at)?).to_digit(16);
+        let escaped = digit(at + 1).zip(digit(at + 2)).filter(|_| byte == b'%');
+        name.push(escaped.map_or(byte, |(high, low)| (high * 16 + low) as u8));
+        at += if escaped.is_some() { 3 } else { 1 };
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(name));
+    path.file_name().is_some().then_some(path)
+}
+
+#[cfg(not(windows))]
+fn library(path: &Path) -> Contents {
+    Contents {
+        verify: Verify {
+            count: 1,
+            examples: vec![path.to_path_buf()],
+        },
+        ..Contents::default()
     }
 }
 
@@ -95,8 +169,7 @@ fn bin_error(e: trash::Error) -> Error {
 /// it had is known, which is enough for a file but not for a folder.
 #[cfg(windows)]
 fn recycled_contents(item: &trash::TrashItem, is_folder: Option<bool>) -> Contents {
-    use crate::inspect::{Verify, needs_verification};
-    let original = item.original_path().display().to_string();
+    let original = item.original_path();
     if needs_verification(&item.name) && is_folder != Some(true) {
         return Contents {
             verify: Verify {
@@ -106,14 +179,16 @@ fn recycled_contents(item: &trash::TrashItem, is_folder: Option<bool>) -> Conten
             ..Contents::default()
         };
     }
-    match inspect(std::path::Path::new(&item.id), &CancelToken::new()) {
+    match inspect(Path::new(&item.id), &CancelToken::new()) {
         Ok(mut inspection) => {
             // Show where the files were, not their name in the recycle folder.
-            let id = item.id.to_string_lossy();
             for example in &mut inspection.contents.verify.examples {
-                if let Some(rest) = example.strip_prefix(&*id) {
-                    *example = format!("{original}{rest}");
-                }
+                *example = match example.strip_prefix(&item.id) {
+                    // Joining nothing would add a separator.
+                    Ok(rest) if rest.as_os_str().is_empty() => original.clone(),
+                    Ok(rest) => original.join(rest),
+                    Err(_) => continue,
+                };
             }
             inspection.contents
         }
@@ -170,6 +245,15 @@ pub fn analyze(locations: &[PathBuf], cancel: &CancelToken) -> Result<Option<Tra
                 let inspection = inspect(&real, cancel)?;
                 state.bytes += inspection.measure.size;
                 merge(&mut contents, inspection.contents);
+                if dir.ends_with("files") {
+                    let items = std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))?;
+                    for item in items {
+                        let item = item.map_err(|e| Error::io(dir, e))?;
+                        if let Some(original) = hidden_library(&item.path()) {
+                            merge(&mut contents, library(&original));
+                        }
+                    }
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e)
@@ -192,8 +276,8 @@ pub fn analyze(locations: &[PathBuf], cancel: &CancelToken) -> Result<Option<Tra
 /// has checked that `location` is an item of the user's trash that came from `original`.
 #[cfg(windows)]
 pub(crate) fn remove_item(
-    location: &std::path::Path,
-    original: &std::path::Path,
+    location: &Path,
+    original: &Path,
     _look: crate::scan::Fingerprint,
 ) -> std::result::Result<(), String> {
     // The shell goes by the id alone. Listing the whole bin for every item would take minutes.
@@ -220,14 +304,21 @@ pub(crate) fn remove_item(
 /// has checked that `location` is an item of the user's trash, and that it looks like `look`.
 #[cfg(not(windows))]
 pub(crate) fn remove_item(
-    location: &std::path::Path,
-    _original: &std::path::Path,
+    location: &Path,
+    original: &Path,
     look: crate::scan::Fingerprint,
 ) -> std::result::Result<(), String> {
     // A link goes as a link: what it leads to does not matter.
     if look.kind != crate::scan::NodeKind::Symlink {
         let inspection = inspect(location, &CancelToken::new()).map_err(|e| e.to_string())?;
         if let Some(refusal) = refusal(inspection.contents) {
+            return Err(refusal.to_string());
+        }
+        // The name in the trash can hide what it was.
+        let was_library = look.kind != crate::scan::NodeKind::Dir
+            && original.file_name().is_some_and(needs_verification);
+        let hidden = hidden_library(location).or_else(|| was_library.then(|| original.into()));
+        if let Some(refusal) = hidden.and_then(|path| refusal(library(&path))) {
             return Err(refusal.to_string());
         }
     }
@@ -238,20 +329,18 @@ pub(crate) fn remove_item(
 
 /// Linux keeps a note next to each item, which has no use once the item is gone.
 #[cfg(not(windows))]
-pub(crate) fn forget_info(location: &std::path::Path) {
+pub(crate) fn forget_info(location: &Path) {
     if cfg!(target_os = "macos") {
         return;
     }
     let (Some(files), Some(name)) = (location.parent(), location.file_name()) else {
         return;
     };
-    if files.file_name() == Some(std::ffi::OsStr::new("files"))
-        && let Some(trash) = files.parent()
+    if files.file_name() == Some(OsStr::new("files"))
+        && let Some(note) = note_of(files, name)
     {
-        let mut info = name.to_owned();
-        info.push(".trashinfo");
         // Best effort: a leftover note is ignored by file managers.
-        let _ = std::fs::remove_file(trash.join("info").join(info));
+        let _ = std::fs::remove_file(note);
     }
 }
 
@@ -280,6 +369,20 @@ pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
     Ok(())
 }
 
+/// Whether the item a note of an `info` folder speaks of is still in the trash.
+#[cfg(not(windows))]
+fn is_in_use(note: &Path) -> bool {
+    let item = || {
+        Some(
+            note.parent()?
+                .parent()?
+                .join("files")
+                .join(note.file_stem()?),
+        )
+    };
+    item().is_some_and(|item| std::fs::symlink_metadata(item).is_ok())
+}
+
 /// Empties the trash. This is permanent, and stops at a DLL trashed meanwhile.
 #[cfg(not(windows))]
 pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
@@ -299,7 +402,18 @@ pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
             .collect::<std::io::Result<_>>()
             .map_err(|e| failed(e, removed))?;
         for entry in entries {
-            remove(&entry.path(), StopAt::VerifyOnly).map_err(|f| Failure {
+            let path = entry.path();
+            if let Some(refusal) = hidden_library(&path).and_then(|p| refusal(library(&p))) {
+                return Err(Failure {
+                    cause: Cause::Refused(refusal),
+                    removed,
+                });
+            }
+            // Trashed after the list was read: its note still says what it is.
+            if dir.ends_with("info") && is_in_use(&path) {
+                continue;
+            }
+            remove(&path, StopAt::VerifyOnly).map_err(|f| Failure {
                 removed: f.removed + removed,
                 ..f
             })?;
@@ -307,4 +421,124 @@ pub(crate) fn empty(locations: &[PathBuf]) -> std::result::Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use super::*;
+    use crate::scan::fingerprint;
+    use std::fs;
+
+    /// A trash like the ones on Linux.
+    struct Bin(tempfile::TempDir);
+
+    impl Bin {
+        fn new() -> Bin {
+            let dir = tempfile::tempdir().unwrap();
+            for folder in ["files", "info"] {
+                fs::create_dir(dir.path().join(folder)).unwrap();
+            }
+            Bin(dir)
+        }
+
+        fn places(&self) -> Vec<PathBuf> {
+            ["files", "info"].map(|f| self.0.path().join(f)).into()
+        }
+
+        fn add(&self, name: &str, original: &str) -> PathBuf {
+            let note = format!("[Trash Info]\nPath={original}\nDeletionDate=2026-01-02T03:04:05\n");
+            fs::write(self.note(name), note).unwrap();
+            let item = self.0.path().join("files").join(name);
+            fs::write(&item, name).unwrap();
+            item
+        }
+
+        fn note(&self, name: &str) -> PathBuf {
+            self.0.path().join(format!("info/{name}.trashinfo"))
+        }
+    }
+
+    #[test]
+    fn a_library_renamed_by_the_trash_is_recognised() {
+        for (name, original) in [
+            ("codec.dll.2", "/home/me/codec.dll"),
+            ("codec.dll.3", "/home/me/%63odec%2EDL%4c"),
+            ("other", "relative/x.sys"),
+            ("x.ocx.2", ""),
+        ] {
+            let bin = Bin::new();
+            let library = bin.add(name, original);
+            let state = analyze(&bin.places(), &CancelToken::new())
+                .unwrap()
+                .unwrap();
+            let Some(Refusal::NeedsVerification { count: 1, .. }) = state.refusal else {
+                panic!("{name}: {state:?}");
+            };
+            assert_eq!(state.items, 1);
+            // Even when the look before did not see it.
+            let failure = empty(&bin.places()).unwrap_err();
+            assert!(matches!(failure.cause, Cause::Refused(_)));
+            let look = fingerprint(&library).unwrap();
+            assert!(remove_item(&library, Path::new("/x"), look).is_err());
+            assert!(library.exists() && bin.note(name).exists());
+        }
+        // The clean log knows the name too.
+        let bin = Bin::new();
+        let library = bin.add("a", "/a");
+        let look = fingerprint(&library).unwrap();
+        assert!(remove_item(&library, Path::new("/home/x.drv"), look).is_err());
+        assert!(library.exists());
+    }
+
+    #[test]
+    fn only_files_are_libraries_and_each_counts_once() {
+        let bin = Bin::new();
+        let folder = bin.add("bundle.dll.2", "/home/me/bundle.dll");
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let link = bin.add("link.dll.2", "/home/me/link.dll");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/nowhere", &link).unwrap();
+        bin.add("notes.txt.2", "/home/me/dll/notes.txt");
+        let refusal = |bin: &Bin| {
+            let state = analyze(&bin.places(), &CancelToken::new()).unwrap();
+            state.unwrap().refusal
+        };
+        assert_eq!(refusal(&bin), None);
+        empty(&bin.places()).unwrap();
+        for place in bin.places() {
+            assert_eq!(fs::read_dir(place).unwrap().count(), 0);
+        }
+        bin.add("codec.dll", "/home/me/codec.dll");
+        let one = refusal(&bin);
+        assert!(
+            matches!(one, Some(Refusal::NeedsVerification { count: 1, .. })),
+            "{one:?}"
+        );
+    }
+
+    #[test]
+    fn an_item_trashed_meanwhile_keeps_its_note() {
+        let bin = Bin::new();
+        bin.add("a", "/home/me/a");
+        let (late, note) = (
+            bin.0.path().join("files/codec.dll.2"),
+            bin.note("codec.dll.2"),
+        );
+        let paths = (late.clone(), note.clone());
+        // Written while an item listed before is being removed.
+        let mut written = false;
+        fs::create_dir(bin.0.path().join("files/folder")).unwrap();
+        fs::write(bin.0.path().join("files/folder/x"), "x").unwrap();
+        let _hook = crate::delete::hook::set(move |_| {
+            if !std::mem::replace(&mut written, true) {
+                fs::write(&paths.0, "x").unwrap();
+                fs::write(&paths.1, "[Trash Info]\nPath=/home/me/codec.dll\n").unwrap();
+            }
+        });
+        empty(&bin.places()).unwrap();
+        assert!(late.exists() && note.exists());
+        assert!(!bin.note("a").exists());
+    }
 }

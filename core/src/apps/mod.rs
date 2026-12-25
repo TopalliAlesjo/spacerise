@@ -13,9 +13,9 @@
 //! - **Linux**: the package manager knows. Spacerise opens the software centre.
 
 #[cfg(any(target_os = "linux", test))]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(any(windows, test))]
 mod windows;
 
@@ -92,6 +92,7 @@ pub enum UninstallStart {
 #[serde(rename_all = "camelCase")]
 pub struct AppData {
     /// Where it is.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Bytes on disk.
     pub size: u64,
@@ -110,6 +111,7 @@ pub struct AppEntry {
     /// Who made it, when known.
     pub publisher: Option<String>,
     /// The bundle or install folder, when known.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: Option<PathBuf>,
     /// Bytes of the app itself.
     pub size: u64,

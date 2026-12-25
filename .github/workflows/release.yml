@@ -1,27 +1,65 @@
 name: Release
 
 # Push a tag like `v0.2.0`: every package is built and attached to a draft release, which is
-# published automatically once all builds succeed (never half-built).
+# published automatically once CI passed on that commit and all builds succeed (never half-built).
 
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
+
+# A tag pushed again replaces the run of its old commit.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # CI runs when the commit reaches `main`. Its result is awaited here rather than running it
+  # again, because macOS runners are scarce.
+  ci-passed:
+    name: CI passed on this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 110); do
+            result=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"' || true)
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*)
+                echo "::error::CI did not pass on this commit ($result)"
+                exit 1
+                ;;
+            esac
+            sleep 60
+          done
+          echo "::error::no finished CI run for this commit: push it to main first"
+          exit 1
+
   create-release:
     name: Create draft release
+    needs: ci-passed
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       release_id: ${{ steps.release.outputs.id }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Check that the tag matches the project version
         id: version
         run: |
@@ -33,6 +71,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ./scripts/check-tag.sh
+          # An earlier run of this tag may have left a draft. The steps below find the release by
+          # its tag, so there must be only one. A published release is never touched.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME) | "\(.id) \(.draft)"')
+          while read -r old draft; do
+            [ -n "$old" ] || continue
+            if [ "$draft" != true ]; then
+              echo "::error::$GITHUB_REF_NAME is already published"
+              exit 1
+            fi
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$old"
+          done <<< "$releases"
           # The id comes straight from the creation response: a new draft does not show up
           # in the release list right away, so looking it up there can return nothing.
           id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
@@ -68,10 +119,14 @@ jobs:
             target: x86_64-unknown-linux-gnu
             args: ""
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     env:
       HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux system dependencies for Tauri
         if: runner.os == 'Linux'
@@ -81,7 +136,7 @@ jobs:
             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
             libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -89,15 +144,16 @@ jobs:
       - run: npm ci
         working-directory: app
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
 
-      # Code signing is optional. Without these secrets the app is built unsigned
-      # (see DECISIONS.md, "Code signing").
+      # Without these secrets the app gets an ad-hoc signature ("signingIdentity" in
+      # tauri.conf.json, which APPLE_SIGNING_IDENTITY overrides). See DECISIONS.md, D32.
       - name: Enable macOS signing and notarization
         if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
         env:
@@ -118,7 +174,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build and upload the app
-        uses: tauri-apps/tauri-action@action-v1.0.0
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -128,13 +184,25 @@ jobs:
 
       - name: Build and upload the Intel Mac app
         if: runner.os == 'macOS'
-        uses: tauri-apps/tauri-action@action-v1.0.0
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
           projectPath: app
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: --target x86_64-apple-darwin
+
+      # A failure here keeps the release a draft.
+      - name: Check the macOS signatures
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          mode=adhoc
+          if [ "$HAS_APPLE_CERT" = true ]; then mode=developer-id; fi
+          dmg() { echo "target/$1/release/bundle/dmg/Spacerise_${VERSION}_$2.dmg"; }
+          ./scripts/check-macos-app.sh "$(dmg aarch64-apple-darwin aarch64)" arm64 "$mode"
+          ./scripts/check-macos-app.sh "$(dmg x86_64-apple-darwin x64)" x86_64 "$mode"
 
   cli:
     name: CLI (${{ matrix.name }})
@@ -148,11 +216,17 @@ jobs:
           - { name: macOS, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
           - { name: Windows, os: windows-latest, targets: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Targets are added in the build step, one per loop iteration.
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: cli-${{ matrix.name }}
       - name: Build, package and upload
@@ -177,6 +251,7 @@ jobs:
               tar czf "$name.tar.gz" "$name"
               archive="$name.tar.gz"
             fi
+            ./scripts/check-tag.sh
             gh release upload "$GITHUB_REF_NAME" "$archive" --clobber
           done
 
@@ -184,8 +259,12 @@ jobs:
     name: Package manager manifests
     needs: [create-release, app, cli]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Download release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -199,14 +278,23 @@ jobs:
       - name: Upload manifests, checksums and stable-name copies
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+        run: |
+          ./scripts/check-tag.sh
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
   publish:
     name: Publish release
     needs: [create-release, app, cli, packaging]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: |
+          ./scripts/check-tag.sh
+          gh release edit "$GITHUB_REF_NAME" --draft=false

@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spacerise_core::Error;
 use spacerise_core::scan::{CancelToken, NodeKind, ScanOptions, ScanProgress, ScanTree, scan};
@@ -100,20 +102,34 @@ fn cancelled_scan_returns_cancelled() {
     assert!(matches!(result, Err(Error::Cancelled)));
 }
 
+/// Each folder holds two links to the next one, so a few links make a walk that lasts far longer
+/// than the time between two progress reports.
+#[cfg(unix)]
 #[test]
 fn cancelling_from_progress_callback_stops_a_scan() {
     let dir = tempfile::tempdir().unwrap();
-    for i in 0..3_000 {
-        write(&dir.path().join(format!("d{}/f{i}", i % 30)), 1);
+    let level = |n: usize| dir.path().join(format!("level-{n}"));
+    for n in 0..=17 {
+        fs::create_dir(level(n)).unwrap();
+        for name in ["a", "b"].iter().filter(|_| n > 0) {
+            std::os::unix::fs::symlink(level(n), level(n - 1).join(name)).unwrap();
+        }
     }
+    let options = ScanOptions {
+        follow_symlinks: true,
+        threads: 1,
+        ..ScanOptions::new(level(0))
+    };
     let token = CancelToken::new();
-    let result = scan(&ScanOptions::new(dir.path()), &token, |_| token.cancel());
-    // Either the scan noticed the cancellation, or it finished before the first tick.
-    match result {
-        Err(Error::Cancelled) => {}
-        Ok(tree) => assert_eq!(tree.stats().files, 3_000),
-        Err(other) => panic!("unexpected error: {other}"),
-    }
+    let reports = AtomicUsize::new(0);
+    let result = scan(&options, &token, |_| {
+        reports.fetch_add(1, Ordering::Relaxed);
+        token.cancel();
+    });
+    assert!(matches!(result, Err(Error::Cancelled)));
+    // The whole walk would give many more.
+    let reports = reports.into_inner();
+    assert!(reports <= 5, "{reports}");
 }
 
 #[test]

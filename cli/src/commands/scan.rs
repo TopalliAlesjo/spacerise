@@ -59,6 +59,7 @@ pub struct ScanArgs {
 struct JsonNode {
     #[serde(flatten)]
     view: NodeView,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     path: PathBuf,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     children: Vec<JsonNode>,
@@ -76,6 +77,7 @@ struct Omitted {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct JsonReport<'a> {
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     root: PathBuf,
     stats: ScanStats,
     tree: JsonNode,
@@ -103,6 +105,7 @@ struct Matches {
 struct JsonMatch {
     #[serde(flatten)]
     view: NodeView,
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     path: PathBuf,
 }
 
@@ -149,7 +152,7 @@ pub fn run(args: &ScanArgs, json: bool) -> Result<()> {
     status.clear();
     let tree = tree.with_context(|| format!("could not scan {}", root.display()))?;
 
-    let keep_history = !args.no_history && Settings::load().map_or(true, |s| s.keep_scan_history);
+    let keep_history = !args.no_history && Settings::keeps_history();
     let changes = if keep_history {
         snapshot::record_scan(&tree, unix_now())
     } else {

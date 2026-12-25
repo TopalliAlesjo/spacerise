@@ -3,10 +3,11 @@
   import { SvelteSet } from "svelte/reactivity";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import VerifyList from "../components/VerifyList.svelte";
   import * as api from "../lib/api";
   import { formatBytes, formatCount, formatDuration, shortPath } from "../lib/format";
-  import { ui } from "../lib/app.svelte";
+  import { preview, ui } from "../lib/app.svelte";
   import { cancelAnalysis, cleanState, runAnalysis, selectedItems } from "../lib/clean.svelte";
 
   let { onReview }: { onReview?: (items: api.CleanItem[]) => void } = $props();
@@ -114,6 +115,12 @@
     {/if}
   </header>
 
+  <PageStatus
+    running={cleanState.status === "running"}
+    start={t("Looking for what can be cleaned…")}
+    end={cleanState.status !== "done" || !cleanState.analysis ? "" : categories.length === 0 ? t("Nothing to clean right now") : t("{size} found", { size: formatBytes(cleanState.analysis.total) })}
+  />
+
   {#if cleanState.status === "running"}
     <div class="card running">
       <div class="spinner" aria-hidden="true"></div>
@@ -134,7 +141,7 @@
       </div>
     </div>
   {:else if cleanState.status === "error"}
-    <div class="card running"><Icon name="alert" /> <span>{tb(cleanState.error)}</span></div>
+    <div class="card running"><Icon name="alert" /> <span role="alert">{tb(cleanState.error)}</span></div>
   {:else if cleanState.status === "idle"}
     <div class="card empty">
       <span class="empty-icon"><Icon name="sparkles" size={28} /></span>
@@ -204,7 +211,7 @@
     <div class="bar card">
       <span>{@html th(selection.count === 1 ? "<strong>{count}</strong> item selected · <strong>{size}</strong>" : "<strong>{count}</strong> items selected · <strong>{size}</strong>", { count: formatCount(selection.count), size: formatBytes(selection.size) })}</span>
       {#if onReview}
-        <button class="btn primary" disabled={selection.count === 0} onclick={() => onReview?.(selection.items)}>
+        <button class="btn primary" disabled={selection.count === 0 || preview.loading} onclick={() => onReview?.(selection.items)}>
           {t("Review & clean…")}
         </button>
       {/if}
@@ -256,7 +263,7 @@
                   <li>
                     <label>
                       <input type="checkbox" checked={cleanState.selected.has(item.id)} onchange={() => toggleItem(item)} />
-                      <span class="path mono" title={item.label}>{itemLabel(item)}</span>
+                      <span class="path mono" title={item.action.type === "delete" ? item.label : tb(item.label)}>{itemLabel(item)}</span>
                       {#if item.risk !== finding.rule.risk}<span class="badge {item.risk}">{t(RISK_LABEL[item.risk])}</span>{/if}
                       {#if item.permanent}<span class="badge caution">{t("permanent")}</span>{/if}
                       <span class="item-size">{formatBytes(item.size)}</span>
@@ -362,6 +369,12 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation-duration: 3s;
     }
   }
 

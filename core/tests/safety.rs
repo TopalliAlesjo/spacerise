@@ -455,9 +455,20 @@ fn provider_actions_need_permanent_confirmation() {
         mode: Mode::Trash,
         confirm_permanent: false,
     };
-    // Without confirmation the provider is never called.
+    // Without confirmation the provider is never called. Tried on the trash of this test: a
+    // mistake here must not reach the images of whoever runs it.
+    let trashed = w.root.join("trash/a.txt");
+    write(&trashed, 10);
+    let trash = Item {
+        action: Action::Provider {
+            op: ProviderOp::EmptyTrash,
+        },
+        ..plan.entries()[0].item().clone()
+    };
+    let plan = CleanPlan::build(vec![trash], Origin::Rule, &w.guard);
     let report = execute(&plan, options, &w.guard, &CancelToken::new(), |_| {});
-    assert_eq!(report.skipped, 1);
+    assert_eq!((report.skipped, report.results.len()), (1, 1));
+    assert!(trashed.exists());
 }
 
 #[test]
@@ -690,7 +701,7 @@ fn risky_item(path: &Path, risk: Risk) -> Item {
     Item { risk, ..item(path) }
 }
 
-fn needs_verification(result: Result<(), Refusal>) -> (u64, Vec<String>) {
+fn needs_verification(result: Result<(), Refusal>) -> (u64, Vec<PathBuf>) {
     match result {
         Err(Refusal::NeedsVerification { count, examples }) => (count, examples),
         other => panic!("expected NeedsVerification, got {other:?}"),
@@ -714,7 +725,7 @@ mod dlls {
                 let (count, examples) = needs_verification(w.approve(&path, Origin::Rule));
                 assert_eq!(count, 1);
                 assert_eq!(examples.len(), 1);
-                assert_eq!(Path::new(&examples[0]), path);
+                assert_eq!(examples[0], path);
             }
             let by_hand = w.home.join("Desktop").join(name);
             needs_verification(w.approve(&by_hand, Origin::User));
@@ -961,25 +972,38 @@ mod italian {
             Refusal::UserProtected { .. } => 13,
             Refusal::ContainsMount { .. } => 14,
             Refusal::App { .. } => 15,
+            Refusal::Search { .. } => 16,
         }
     }
-    const KINDS: usize = 16;
+    const KINDS: usize = 17;
 
-    /// Every text in `spacerise_core::apps::reasons`, read from its source so that a new one
-    /// cannot be forgotten here.
-    fn app_reasons() -> Vec<Refusal> {
-        let source = include_str!("../src/apps/mod.rs").replace("\r\n", "\n");
-        let start = source.find("pub mod reasons {").unwrap();
+    /// Every text in the `reasons` module of a source file, so that a new one cannot be
+    /// forgotten here.
+    fn reasons(source: &str, refusal: impl Fn(String) -> Refusal) -> Vec<Refusal> {
+        let source = source.replace("\r\n", "\n");
+        let start = source.find("mod reasons {").unwrap();
         let module = &source[start..start + source[start..].find("\n}").unwrap()];
         let text = Regex::new(r#"(?s)pub const \w+: &str =\s+"([^"]+)";"#).unwrap();
         let reasons: Vec<Refusal> = text
             .captures_iter(module)
-            .map(|c| Refusal::App {
-                reason: c[1].to_string(),
-            })
+            .map(|c| refusal(c[1].to_string()))
             .collect();
         assert_eq!(reasons.len(), module.matches("pub const").count());
         reasons
+    }
+
+    fn app_reasons() -> Vec<Refusal> {
+        reasons(include_str!("../src/apps/mod.rs"), |reason| Refusal::App {
+            reason,
+        })
+    }
+
+    fn search_reasons() -> Vec<Refusal> {
+        reasons(include_str!("../src/clean/claim.rs"), |reason| {
+            Refusal::Search {
+                reason: reason.leak(),
+            }
+        })
     }
 
     /// Every reason, with the details the guard gives it.
@@ -1059,6 +1083,7 @@ mod italian {
         let w = World::new();
         let mut refusals = refusals(&w);
         refusals.extend(app_reasons());
+        refusals.extend(search_reasons());
         let mut kinds: Vec<usize> = refusals.iter().map(kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
@@ -1100,6 +1125,49 @@ mod italian {
         ] {
             assert_eq!(italian.translate(english).as_deref(), Some(expected));
         }
+    }
+
+    /// The texts of the Memory page and of the space map, read from their sources so that a new
+    /// one cannot be forgotten.
+    #[test]
+    fn memory_and_space_map_texts_have_an_italian_translation() {
+        let Some(italian) = Italian::load() else {
+            return;
+        };
+        let memory = include_str!("../src/memory.rs").replace("\r\n", "\n");
+        let memory = memory.split("#[cfg(test)]").next().unwrap();
+        let errors = memory.matches("Error::InvalidInput(").count();
+        let error = Regex::new(r#"Error::InvalidInput\(\s*(?:format!\(\s*)?"([^"]+)""#).unwrap();
+        let notes = Regex::new(r#"Some\("([^"]+)"(?:\.into\(\))?\)"#).unwrap();
+        let mut texts: Vec<String> = Vec::new();
+        texts.extend(error.captures_iter(memory).map(|c| c[1].to_string()));
+        assert_eq!(texts.len(), errors, "an error is written in another way");
+        let before = texts.len();
+        texts.extend(notes.captures_iter(memory).map(|c| c[1].to_string()));
+        assert!(texts.len() >= before + 5, "the notes were not found");
+
+        let scan = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src-tauri/src/commands");
+        let scan = fs::read_to_string(scan.join("scan.rs")).unwrap();
+        let label = Regex::new(r#"name: (?:format!\()?"([^"]+)"(?:\.into\(\)|, )"#).unwrap();
+        let before = texts.len();
+        texts.extend(label.captures_iter(&scan).map(|c| c[1].to_string()));
+        assert!(texts.len() >= before + 2, "the labels were not found");
+
+        // A number fits every placeholder: a name, a count or a note.
+        let placeholder = Regex::new(r"\{\w*\}").unwrap();
+        for text in &texts {
+            let message = placeholder.replace_all(text, "7");
+            assert!(
+                italian.translate(&message).is_some(),
+                "no Italian for {message:?}"
+            );
+        }
+        assert_eq!(
+            italian
+                .translate("Finder cannot be quit from Spacerise: Part of the system")
+                .as_deref(),
+            Some("Spacerise non può chiudere Finder: Parte del sistema")
+        );
     }
 }
 

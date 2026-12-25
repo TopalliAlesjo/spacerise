@@ -129,19 +129,43 @@ pub(super) fn list() -> Vec<StartupItem> {
     items
 }
 
-pub(super) fn set_enabled(item: &StartupItem, enabled: bool) -> Result<()> {
-    let domain = domain()?;
+pub(super) fn set_enabled(item: &StartupItem, enabled: bool, stop_now: bool) -> Result<()> {
+    set_enabled_with(item, enabled, stop_now, &domain()?, &launchctl)
+}
+
+fn set_enabled_with(
+    item: &StartupItem,
+    enabled: bool,
+    stop_now: bool,
+    domain: &str,
+    launchctl: &dyn Fn(&[&str]) -> Result<String>,
+) -> Result<()> {
     let target = format!("{domain}/{}", item.key());
     if enabled {
         launchctl(&["enable", &target])?;
         // Load it again right away; harmless if it is already loaded.
         if let Some(plist) = &item.source {
-            let _ = launchctl(&["bootstrap", &domain, &plist.to_string_lossy()]);
+            let _ = launchctl(&["bootstrap", domain, &plist.to_string_lossy()]);
         }
     } else {
         launchctl(&["disable", &target])?;
+        // Not running does not mean idle for good: launchd would start it again at its next
+        // interval or change of a file until it is unloaded. One that runs is stopped by the caller.
+        if stop_now
+            && !item.running
+            && let Err(e) = launchctl(&["bootout", &target])
+            && !is_not_loaded(&e)
+        {
+            return Err(e);
+        }
     }
     Ok(())
+}
+
+/// Whether `bootout` failed only because there was nothing to unload.
+fn is_not_loaded(error: &Error) -> bool {
+    let text = error.to_string();
+    text.contains("No such process") || text.contains("Could not find")
 }
 
 /// Stops (unloads) the agent until the next sign-in, or for good if it is also disabled.
@@ -153,6 +177,68 @@ pub(super) fn stop(item: &StartupItem) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// Disables or enables an agent with a stand-in for `launchctl` whose `bootout` answers
+    /// `bootout`. Returns the result and the commands that were run.
+    fn change(
+        enabled: bool,
+        stop_now: bool,
+        running: bool,
+        bootout: Option<&str>,
+    ) -> (Result<()>, Vec<String>) {
+        let mut item = StartupItem::new(
+            "launch-agent:zz.fake".into(),
+            "Fake".into(),
+            StartupKind::LaunchAgent,
+            "/zz/fake".into(),
+            !enabled,
+        );
+        item.running = running;
+        let calls = RefCell::new(Vec::new());
+        let launchctl = |args: &[&str]| {
+            calls.borrow_mut().push(args.join(" "));
+            match bootout.filter(|_| args[0] == "bootout") {
+                None => Ok(String::new()),
+                Some(message) => Err(Error::Tool {
+                    tool: "launchctl".into(),
+                    message: message.into(),
+                }),
+            }
+        };
+        let result = set_enabled_with(&item, enabled, stop_now, "gui/1", &launchctl);
+        (result, calls.into_inner())
+    }
+
+    #[test]
+    fn an_idle_agent_is_unloaded_when_disabled() {
+        let both = ["disable gui/1/zz.fake", "bootout gui/1/zz.fake"];
+        let (result, calls) = change(false, true, false, None);
+        assert!(result.is_ok());
+        assert_eq!(calls, both);
+        // Nothing was loaded: that is what was wanted.
+        for message in [
+            "Boot-out failed: 3: No such process",
+            "Could not find service \"zz.fake\" in domain for user gui: 1",
+        ] {
+            let (result, calls) = change(false, true, false, Some(message));
+            assert!(result.is_ok(), "{message}");
+            assert_eq!(calls, both);
+        }
+        let (result, _) = change(false, true, false, Some("Operation not permitted"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn agents_are_unloaded_only_when_asked() {
+        // A running one is stopped by `stop_item`.
+        for (stop_now, running) in [(false, false), (true, true)] {
+            let (_, calls) = change(false, stop_now, running, None);
+            assert_eq!(calls, ["disable gui/1/zz.fake"]);
+        }
+        let (_, calls) = change(true, false, false, None);
+        assert_eq!(calls, ["enable gui/1/zz.fake"]);
+    }
 
     /// Any program can put a file here, and one like this must not end Spacerise.
     #[test]

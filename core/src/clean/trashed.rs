@@ -19,8 +19,10 @@ use crate::scan::{Fingerprint, NodeKind, fingerprint};
 #[serde(rename_all = "camelCase")]
 pub struct Trashed {
     /// Where the item is in the trash.
+    #[serde(with = "crate::path_serde")]
     pub location: PathBuf,
     /// The folder it was in, with links resolved.
+    #[serde(with = "crate::path_serde")]
     pub folder: PathBuf,
     /// What it looks like.
     pub identity: Identity,
@@ -62,11 +64,35 @@ impl Identity {
         same_number || (same_look && (is.kind != NodeKind::Dir || no_numbers))
     }
 
-    /// Like [`Identity::matches`], for what cannot be undone. Linux gives the number of a deleted
-    /// file to the next one, so where that happens the item must look the same too.
-    pub(crate) fn certainly_matches(&self, now: &Identity) -> bool {
-        // Disks of macOS never use a number twice.
-        self.matches(now) && (cfg!(target_os = "macos") || self.fingerprint == now.fingerprint)
+    /// Like [`Identity::matches`], for what cannot be undone. Two known numbers must be the same.
+    /// Most disks give the number of a deleted file to the next one, so the item must look the
+    /// same too, unless `unique_numbers` says that this disk never does.
+    pub(crate) fn certainly_matches(&self, now: &Identity, unique_numbers: bool) -> bool {
+        let same_number = self.inode.zip(now.inode).map(|(was, is)| was == is);
+        self.matches(now)
+            && match same_number {
+                Some(true) if unique_numbers => true,
+                Some(false) => false,
+                _ => self.fingerprint == now.fingerprint,
+            }
+    }
+}
+
+/// Whether the disk of `path` never uses a file number twice. Of the ones known, only APFS.
+pub(crate) fn has_unique_numbers(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // A link is not followed: its folder is on the same disk.
+        let stat = path.parent().and_then(|p| rustix::fs::statfs(p).ok());
+        stat.is_some_and(|s| {
+            let name = s.f_fstypename.iter().map(|c| *c as u8);
+            name.take_while(|c| *c != 0).eq(*b"apfs")
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -85,6 +111,7 @@ pub(crate) struct Moved {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Note {
     /// The folder it was in, with links resolved.
+    #[serde(with = "crate::path_serde")]
     folder: PathBuf,
     /// What it looked like.
     before: Option<Identity>,
@@ -228,10 +255,83 @@ fn system_trash(path: &Path, real: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(not(any(target_os = "macos", test)))]
-fn system_trash(path: &Path, _real: &Path) -> Result<Option<PathBuf>, String> {
+fn system_trash(path: &Path, real: &Path) -> Result<Option<PathBuf>, String> {
+    #[cfg(target_os = "linux")]
+    check_link(real)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = real;
     trash::delete(path)
         .map(|()| None)
         .map_err(|e| e.to_string())
+}
+
+/// Refuses a link that can only go to the trash of another disk. The `trash` crate copies there what
+/// the link leads to, and with a folder it tries again forever.
+#[cfg(all(target_os = "linux", not(test)))]
+fn check_link(link: &Path) -> Result<(), String> {
+    use rustix::fs::{Access, access};
+    use std::os::unix::fs::MetadataExt;
+    if !std::fs::symlink_metadata(link).is_ok_and(|m| m.is_symlink()) {
+        return Ok(());
+    }
+    let places = TrashPlaces::detect();
+    let home_trash = places.folders.first().and_then(|files| files.parent());
+    let fits = home_trash
+        .zip(places.uid.as_deref())
+        .is_some_and(|(home, uid)| {
+            link_stays_on_its_disk(
+                link,
+                &canonical_deep(home),
+                uid,
+                &crate::inspect::all_mount_points(),
+                |p| std::fs::metadata(p).ok().map(|m| m.dev()),
+                |p| access(p, Access::WRITE_OK | Access::EXEC_OK).is_ok(),
+            )
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err("this link is on a disk without a trash of its own: delete it by hand".into())
+    }
+}
+
+/// Whether the `trash` crate would move this link with a plain rename. It picks the trash by mount
+/// point: the one in the home folder, or `.Trash/<uid>` or `.Trash-<uid>` at the top of another
+/// disk, which it makes if it can.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn link_stays_on_its_disk(
+    link: &Path,
+    home_trash: &Path,
+    uid: &str,
+    mounts: &[PathBuf],
+    disk: impl Fn(&Path) -> Option<u64>,
+    writable: impl Fn(&Path) -> bool,
+) -> bool {
+    let top_of = |path: &Path| {
+        let above = mounts.iter().filter(|m| path.starts_with(m));
+        above
+            .max_by_key(|m| m.components().count())
+            .map_or(Path::new("/"), PathBuf::as_path)
+            .to_path_buf()
+    };
+    let top = top_of(link);
+    let trash = if top == top_of(home_trash) {
+        home_trash.to_path_buf()
+    } else {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = top.join(".Trash");
+        let valid = std::fs::symlink_metadata(&shared)
+            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o1000 != 0);
+        let own = Some(shared.join(uid)).filter(|own| valid && own.is_dir());
+        own.unwrap_or_else(|| top.join(format!(".Trash-{uid}")))
+    };
+    let here = link.parent().and_then(&disk);
+    here.is_some()
+        && ["files", "info"].iter().all(|folder| {
+            let folder = trash.join(folder);
+            let existing = folder.ancestors().find(|p| p.exists());
+            existing.is_some_and(|p| disk(p) == here && writable(p))
+        })
 }
 
 /// Finds where each moved item is now. `None` where that cannot be told for certain.
@@ -421,6 +521,21 @@ impl TrashPlaces {
     }
 }
 
+/// The trash that holds `path`, at any depth: one of `folders`, or, by its name, one of another
+/// disk, of iCloud Drive or of another user. For what must not count as a file that stays, so it
+/// asks less than [`TrashPlaces::contains`], which says what may be moved.
+pub(crate) fn trash_around<'a>(path: &'a Path, folders: &[PathBuf]) -> Option<&'a Path> {
+    path.ancestors().skip(1).find(|folder| {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        folders.iter().any(|f| f == folder)
+            || [".Trash", ".Trashes"].contains(&&*name)
+            || name.starts_with(".Trash-")
+            || name.eq_ignore_ascii_case("$Recycle.Bin")
+            // A home folder on Linux, for example in a backup.
+            || folder.ends_with("Trash/files")
+    })
+}
+
 /// `C:\$Recycle.Bin\<user>\$R...`, on a local drive.
 fn is_recycled(location: &Path) -> bool {
     use std::path::Prefix;
@@ -442,6 +557,35 @@ fn is_recycled(location: &Path) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_trash_is_known_wherever_it_is() {
+        let folders = [PathBuf::from("/h/data/Trash/files")];
+        let around = |p: &'static str| trash_around(Path::new(p), &folders);
+        for (path, trash) in [
+            (
+                "/mnt/me/.local/share/Trash/files/a",
+                "/mnt/me/.local/share/Trash/files",
+            ),
+            ("/h/data/Trash/files/a/b.mkv", "/h/data/Trash/files"),
+            (
+                "/media/usb/.Trash-1000/files/a.mkv",
+                "/media/usb/.Trash-1000",
+            ),
+            ("/media/usb/.Trash/1000/files/a.mkv", "/media/usb/.Trash"),
+            ("/Volumes/X/.Trashes/501/a.mkv", "/Volumes/X/.Trashes"),
+            (
+                "/h/Library/Mobile Documents/com~apple~CloudDocs/.Trash/a",
+                "/h/Library/Mobile Documents/com~apple~CloudDocs/.Trash",
+            ),
+            ("/d/$RECYCLE.BIN/S-1-5/$Rabc.mkv", "/d/$RECYCLE.BIN"),
+        ] {
+            assert_eq!(around(path), Some(Path::new(trash)));
+        }
+        for path in ["/h/data/Trash", "/h/Trash/a", "/h/.Trashy/a", "/h/.Trash"] {
+            assert_eq!(around(path), None, "{path}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -541,6 +685,65 @@ mod tests {
         let folder = identity(NodeKind::Dir, 5, None, Some(1));
         assert!(!folder.matches(&identity(NodeKind::Dir, 5, None, Some(2))));
         assert!(folder.matches(&identity(NodeKind::Dir, 5, None, None)));
+    }
+
+    #[test]
+    fn only_the_same_number_is_certain() {
+        let file = identity(NodeKind::File, 5, Some(10), Some(1));
+        for unique in [true, false] {
+            assert!(file.certainly_matches(&file, unique));
+            // Everything but the number is the same.
+            let twin = identity(NodeKind::File, 5, Some(10), Some(2));
+            assert!(file.matches(&twin) && !file.certainly_matches(&twin, unique));
+            // Without a number, all the rest must be the same.
+            let unknown = identity(NodeKind::File, 5, Some(10), None);
+            assert!(file.certainly_matches(&unknown, unique));
+            let folder = |mtime| identity(NodeKind::Dir, mtime, None, None);
+            assert!(!folder(5).certainly_matches(&folder(6), unique));
+            // The number of a deleted file, given to another.
+            let reused = identity(NodeKind::File, 9, Some(11), Some(1));
+            assert_eq!(file.certainly_matches(&reused, unique), unique);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_only_goes_to_a_trash_on_its_own_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("home/me/sub")).unwrap();
+        fs::create_dir_all(root.join("usb/work")).unwrap();
+        let mounts = ["/".into(), root.join("home"), root.join("usb")];
+        let trash = root.join("home/me/.local/share/Trash");
+        // `sub` is a disk of its own without a mount point, as on btrfs.
+        let disk = |p: &Path| {
+            let sub = p.starts_with(root.join("home/me/sub"));
+            Some(if sub {
+                3
+            } else {
+                u64::from(p.starts_with(root.join("usb")))
+            })
+        };
+        let stays = |link: &str, locked: Option<&str>| {
+            let writable = |p: &Path| locked.is_none_or(|l| p != root.join(l));
+            link_stays_on_its_disk(&root.join(link), &trash, "7", &mounts, disk, writable)
+        };
+        assert!(stays("home/me/link", None));
+        assert!(!stays("home/me/sub/link", None));
+        // The crate makes `.Trash-7` if it may.
+        assert!(stays("usb/work/link", None));
+        assert!(!stays("usb/work/link", Some("usb")));
+        fs::create_dir(root.join("usb/.Trash-7")).unwrap();
+        assert!(stays("usb/work/link", Some("usb")));
+        assert!(!stays("usb/work/link", Some("usb/.Trash-7")));
+        // The shared one comes first, if it is safe to use.
+        let shared = root.join("usb/.Trash");
+        fs::create_dir_all(shared.join("7")).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(stays("usb/work/link", Some("usb/.Trash/7")));
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(!stays("usb/work/link", Some("usb/.Trash/7")));
     }
 
     #[test]

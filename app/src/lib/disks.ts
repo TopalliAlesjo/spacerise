@@ -1,7 +1,7 @@
 // How the free space of a disk changed, in words and as a series to draw.
 import type { DiskInfo, DiskPoint } from "./api";
 import { formatBytes } from "./format";
-import { t, tn } from "./i18n.svelte";
+import { t, tb, tn } from "./i18n.svelte";
 
 const DAY = 86_400;
 const WINDOW_DAYS = 30;
@@ -26,6 +26,9 @@ export function trendText(points: DiskPoint[]): string {
   if (Math.abs(delta) < Math.max(100e6, last.total * 0.002)) return t("About the same as {when}", { when });
   return t(delta < 0 ? "{size} less than {when}" : "{size} more than {when}", { size: formatBytes(Math.abs(delta)), when });
 }
+
+/** The name the user gave a disk stays as it is; without one the engine makes it up. */
+export const diskName = (disk: DiskInfo) => (disk.name.trim() ? disk.label : tb(disk.label));
 
 /** Under 10% free. */
 export const almostFull = (disk: DiskInfo) => disk.total > 0 && disk.available / disk.total < 0.1;

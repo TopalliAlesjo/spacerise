@@ -27,6 +27,7 @@ pub enum Action {
     /// Move a file or folder to the trash (or delete it permanently if asked).
     Delete {
         /// Exact path.
+        #[serde(with = "crate::path_serde")]
         path: PathBuf,
         /// How the path looked during analysis.
         fingerprint: Fingerprint,
@@ -78,13 +79,15 @@ impl Item {
 #[serde(rename_all = "camelCase")]
 pub struct ToVerify {
     /// The file or folder.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Its size in bytes (not part of any total).
     pub size: u64,
     /// How many files to verify it holds.
     pub count: u64,
     /// Up to three of their paths.
-    pub examples: Vec<String>,
+    #[serde(serialize_with = "crate::path_serde::serialize")]
+    pub examples: Vec<PathBuf>,
 }
 
 /// Results of one rule.

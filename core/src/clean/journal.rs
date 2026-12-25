@@ -153,21 +153,44 @@ impl Journal {
         Running::start(self.folder(), id, source, mode, started_at)
     }
 
-    /// Logs a clean that ended, and only then deletes its record. If the log cannot be written the
-    /// record stays, and the clean shows as cut short.
+    /// Logs a clean that ended, and deletes its record once the log is safely on the disk. If the
+    /// log cannot be written the record stays, and the clean shows as cut short.
     pub(super) fn finish(
         &self,
         running: Running,
         source: &str,
         report: &mut CleanReport,
     ) -> Result<()> {
+        self.finish_with(running, source, report, Journal::sync)
+    }
+
+    pub(super) fn finish_with(
+        &self,
+        running: Running,
+        source: &str,
+        report: &mut CleanReport,
+        sync: impl FnOnce(&Journal, bool) -> std::io::Result<()>,
+    ) -> Result<()> {
         let id = running.id().to_string();
+        let is_new = !self.path.exists();
         let logged = self.append_as(&id, source, report);
         report.id = report.can_undo().then_some(id);
-        if logged.is_ok() {
+        // A record that stays next to its line does no harm: the line counts.
+        if logged.is_ok() && sync(self, is_new).is_ok() {
             running.finish();
         }
         logged
+    }
+
+    /// Forces the log onto the disk, in case the power goes, and its name too if it is new.
+    fn sync(&self, is_new: bool) -> std::io::Result<()> {
+        // Windows needs the right to write for this.
+        let log = OpenOptions::new().append(true).open(&self.path)?;
+        log.sync_all()?;
+        if is_new && cfg!(unix) {
+            std::fs::File::open(self.folder())?.sync_all()?;
+        }
+        Ok(())
     }
 
     fn folder(&self) -> &Path {

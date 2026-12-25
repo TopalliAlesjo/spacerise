@@ -148,6 +148,12 @@ const nowSecs = () => Math.floor(Date.now() / 1000);
 let slackOpen = true;
 let appLists = 0;
 
+function quitSlack() {
+  slackOpen = false;
+  const quit = mockApps().find((a) => a.name === "Slack");
+  apps = apps.map((a) => (quit && a.id === quit.id ? quit : a));
+}
+
 function mockApps(): AppView[] {
   const app = (name: string, size: number, dataSize: number, days: number | null, extra: Partial<AppView> = {}): AppView => ({
     id: `mock:${name}`,
@@ -217,14 +223,14 @@ function mockDiskHistory(): DiskHistory[] {
 const LIBRARIES: [RegExp, Partial<LibraryInfo>][] = [
   [/ffmpeg|libegl/i, { description: "FFmpeg media library", company: "The FFmpeg Project", product: "FFmpeg", version: "6.1.0", usedBy: ["electron.exe"], hint: "development" }],
   [/render|physics|audio|codec/i, { description: "Rendering engine", company: "Old Game Studio", product: "Old Game", version: "2.0.4.118", originalName: "RenderCore.dll", signed: "embedded", usedBy: ["OldGame.exe", "Launcher.exe"], ownerApp: "Old Game", hint: "installedApp" }],
-  [/driver|\.sys$|\.cpl$/i, { description: "Printer driver", company: "Example Printers", version: "10.0.1", signed: "embedded", hint: "system" }],
+  [/driver|\.sys$|\.cpl$/i, { description: "Printer driver", company: "Example Printers", version: "10.0.1", signed: "embedded", hint: "system", usedByChecked: false }],
 ];
 
 function mockLibrary(path: string): LibraryInfo {
   const found = LIBRARIES.find(([pattern]) => pattern.test(path.split(/[\\/]/).pop() ?? ""))?.[1] ?? {};
   return {
     path, size: 4_300_000, modified: 1_700_000_000, description: null, company: null, product: null, version: null, originalName: null,
-    architecture: "x64", signed: "none", usedBy: [], ownerApp: null, hint: "unknown", ...found,
+    architecture: "x64", signed: "none", usedBy: [], usedByChecked: true, ownerApp: null, hint: "unknown", ...found,
   };
 }
 
@@ -297,8 +303,9 @@ function changes() {
   };
 }
 
+let scanId = 0;
 function summary() {
-  return { root: view(root), rootPath: nodes[root].name, stats: { files: files(root), dirs: 120, errors: 3, cloudOnly: 6, durationMs: 1200 }, permissionDenied: 3, changes: changes() };
+  return { scanId, root: view(root), rootPath: nodes[root].name, stats: { files: files(root), dirs: 120, errors: 3, cloudOnly: 6, durationMs: 1200 }, permissionDenied: 3, changes: changes() };
 }
 
 type Args = Record<string, unknown>;
@@ -315,7 +322,7 @@ export const handlers: Record<string, Handler> = {
   open_full_disk_access_settings: () => null,
   reveal_path: (args) => {
     // One path fails, to see how the interface reports it.
-    if (String(args.path).includes("holiday-copy")) throw "no longer exists";
+    if (String(args.path).includes("holiday-copy")) throw `${args.path} no longer exists`;
     return null;
   },
   open_trash: () => null,
@@ -335,6 +342,7 @@ export const handlers: Record<string, Handler> = {
     }
     scanned = true;
     scans += 1;
+    scanId += 1;
     return summary();
   },
   list_children: (args) => {
@@ -462,11 +470,7 @@ export const handlers: Record<string, Handler> = {
   "plugin:dialog|open": (args) => ((args.options as { directory?: boolean })?.directory ? "/Users/demo/Projects" : "/Users/demo/OldGame/bin/codec.dll"),
   list_apps: async () => {
     await beginOperation()(scenario.has("slow") ? 6000 : 500);
-    if (++appLists === 3) {
-      slackOpen = false;
-      const quit = mockApps().find((a) => a.name === "Slack");
-      apps = apps.map((a) => (quit && a.id === quit.id ? quit : a));
-    }
+    if (++appLists === 3) quitSlack();
     if (is("apps", "error") && !appsFailed) {
       appsFailed = true;
       throw "I/O error at /Applications: permission denied";
@@ -515,7 +519,7 @@ export const handlers: Record<string, Handler> = {
       { name: "mds_stores", memory: 450e6, pids: [91], background: true, canQuit: false, canStop: true, note: "Background process" },
       { name: "Finder", memory: 220e6, pids: [77], background: false, canQuit: false, canStop: false, note: "Part of the system" },
       { name: "Spacerise", memory: 140e6, pids: [500], background: false, canQuit: false, canStop: false, note: "Running Spacerise" },
-    ],
+    ].filter((a) => a.name !== "Slack" || slackOpen),
     otherMemory: 4.1e9,
     quitSupported: true,
   }),
@@ -576,9 +580,11 @@ export const handlers: Record<string, Handler> = {
     }
     return null;
   },
-  quit_application: async () => {
+  quit_application: async (args) => {
     await sleep(400);
     if (is("quit", "error")) throw "Permission denied (os error 13)";
+    // "?quit=stays": it went back to unsaved work.
+    if ((args.request as { name: string }).name === "Slack" && !is("quit", "stays")) setTimeout(quitSlack, 1500);
     return null;
   },
   file_types: () => [
@@ -590,7 +596,12 @@ export const handlers: Record<string, Handler> = {
     { fileType: "audio", size: 2.7e9, files: 2 },
   ].sort((a, b) => b.size - a.size),
   large_files: async (args) => {
-    await beginOperation()(300);
+    const channel = args.onProgress as { onmessage?: (p: unknown) => void } | undefined;
+    if (!scanned) {
+      await beginOperation()(scenario.has("slow") ? 6000 : 300);
+      channel?.onmessage?.({ files: 32_000, dirs: 2_400, bytes: 19e9, errors: 0, elapsedMs: 300, current: null });
+      scanned = true;
+    }
     const typeOf = (name: string) => (/\.(mp4|mov)$/.test(name) ? "video" : /\.(zip)$/.test(name) ? "archive" : /\.dmg$/.test(name) ? "disk-image" : "other");
     const files = nodes
       .filter((n) => n.kind === "file" && n.size > 400e6)
@@ -726,7 +737,7 @@ function mockAnalysis() {
     ]),
     finding({ id: "common.trash", name: "Trash", description: "Files you already moved to the trash.", category: "trash", risk: "caution" }, [], "the Trash cannot be read without Full Disk Access"),
   ];
-  return { findings, total: findings.reduce((s, f) => s + f.size, 0), durationMs: 2900, warnings: [] };
+  return { analysisId: 1, findings, total: findings.reduce((s, f) => s + f.size, 0), durationMs: 2900, warnings: [] };
 }
 
 mockIPC(async (cmd, args) => {

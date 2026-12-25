@@ -5,6 +5,7 @@
 
 pub mod analyze;
 pub mod apps;
+mod atomic_file;
 pub mod changes;
 pub mod clean;
 mod delete;
@@ -16,6 +17,7 @@ pub mod finders;
 pub mod inspect;
 pub mod library_info;
 pub mod memory;
+pub mod path_serde;
 pub mod paths;
 pub mod permissions;
 pub mod process;

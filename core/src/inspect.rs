@@ -41,7 +41,8 @@ pub struct Verify {
     /// How many there are.
     pub count: u64,
     /// Up to three of their paths.
-    pub examples: Vec<String>,
+    #[serde(serialize_with = "crate::path_serde::serialize")]
+    pub examples: Vec<PathBuf>,
 }
 
 /// What an inspected path contains that matters for cleaning it.
@@ -197,11 +198,7 @@ pub(crate) fn inspect_with(
     examples.sort();
     contents.verify = Verify {
         count: verify.len() as u64,
-        examples: examples
-            .iter()
-            .take(MAX_EXAMPLES)
-            .map(|p| p.display().to_string())
-            .collect(),
+        examples: examples.into_iter().take(MAX_EXAMPLES).collect(),
     };
 
     // Entries that vanished during the walk are not a problem; anything else hides contents.
@@ -249,7 +246,7 @@ fn inspect_single(
     } else if !md.file_type().is_symlink() && file_needs_verification(path) {
         contents.verify = Verify {
             count: 1,
-            examples: vec![path.display().to_string()],
+            examples: vec![path.to_path_buf()],
         };
     }
     Inspection {

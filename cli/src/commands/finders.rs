@@ -23,21 +23,30 @@ fn default_root() -> PathBuf {
     spacerise_core::paths::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn parse_type(text: &str) -> Result<FileType> {
+    FileType::parse(text).ok_or_else(|| {
+        anyhow::anyhow!(
+            "unknown file type {text:?}; use one of: {}",
+            FileType::ALL.map(FileType::id).join(", ")
+        )
+    })
+}
+
 #[derive(Debug, Args)]
 pub struct LargeArgs {
     /// Folder to search (default: your home folder).
     pub path: Option<PathBuf>,
     /// Minimum size, e.g. 500MB or 2GB.
-    #[arg(long, default_value = "500MB")]
-    pub min_size: String,
+    #[arg(long, default_value = "500MB", value_parser = parse_size)]
+    pub min_size: u64,
     /// How many files to show.
     #[arg(short = 'n', long, default_value_t = 50)]
     pub top: usize,
 
     /// Only this kind of file: video, image, audio, archive, disk-image, installer,
     /// document or other.
-    #[arg(long = "type", value_name = "TYPE")]
-    pub file_type: Option<String>,
+    #[arg(long = "type", value_name = "TYPE", value_parser = parse_type)]
+    pub file_type: Option<FileType>,
 }
 
 #[derive(Debug, Args)]
@@ -48,8 +57,8 @@ pub struct OldArgs {
     #[arg(long, default_value_t = 6)]
     pub months: u32,
     /// Minimum size, e.g. 10MB.
-    #[arg(long, default_value = "1MB")]
-    pub min_size: String,
+    #[arg(long, default_value = "1MB", value_parser = parse_size)]
+    pub min_size: u64,
 }
 
 #[derive(Debug, Args)]
@@ -66,8 +75,8 @@ pub struct DuplicatesArgs {
     /// Folder to search.
     pub path: PathBuf,
     /// Ignore files smaller than this.
-    #[arg(long, default_value = "1MB")]
-    pub min_size: String,
+    #[arg(long, default_value = "1MB", value_parser = parse_size)]
+    pub min_size: u64,
 }
 
 /// A file as found, plus whether it is a DLL or driver, which Spacerise never removes.
@@ -114,25 +123,13 @@ fn print_files(files: &[FoundFile], show_last_used: bool) {
 
 pub fn run_large(args: &LargeArgs, json: bool) -> Result<()> {
     let root = folder(&args.path.clone().unwrap_or_else(default_root))?;
-    let min_size = parse_size(&args.min_size)?;
-    let only = args
-        .file_type
-        .as_deref()
-        .map(|t| {
-            FileType::parse(t).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "unknown file type {t:?}; use one of: {}",
-                    FileType::ALL.map(FileType::id).join(", ")
-                )
-            })
-        })
-        .transpose()?;
+    let min_size = args.min_size;
     let status = StatusLine::new(!json);
     let tree = scan(&ScanOptions::new(&root), &CancelToken::new(), |p| {
         status.update(&format!("Scanning… {} files", count(p.files)));
     });
     status.clear();
-    let files = find_large(&tree?, min_size, args.top, only);
+    let files = find_large(&tree?, min_size, args.top, args.file_type);
     if json {
         outln!("{}", serde_json::to_string_pretty(&marked(&files))?);
         return Ok(());
@@ -167,7 +164,7 @@ pub fn run_old(args: &OldArgs, json: bool) -> Result<()> {
     } else {
         folders(&args.paths)?
     };
-    let min_size = parse_size(&args.min_size)?;
+    let min_size = args.min_size;
     let days = args.months.saturating_mul(30);
     let files = find_old(&roots, days, min_size, now_secs(), &CancelToken::new())?;
     if json {
@@ -271,7 +268,7 @@ pub fn run_duplicates(args: &DuplicatesArgs, json: bool) -> Result<()> {
     let root = folder(&args.path)?;
     let options = DuplicateOptions {
         root: root.clone(),
-        min_size: parse_size(&args.min_size)?,
+        min_size: args.min_size,
     };
     let status = StatusLine::new(!json);
     let report = find_duplicates(&options, &CancelToken::new(), |p| match p.phase {

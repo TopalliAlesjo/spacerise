@@ -77,7 +77,8 @@ pub enum Refusal {
         /// How many there are.
         count: u64,
         /// Up to three of their paths.
-        examples: Vec<String>,
+        #[serde(serialize_with = "crate::path_serde::serialize")]
+        examples: Vec<PathBuf>,
     },
     /// The root of another file system.
     MountPoint,
@@ -95,9 +96,16 @@ pub enum Refusal {
     CloudOnly,
     /// Changed since it was analysed.
     Changed,
+    /// What a search found is no longer true: the last copy of a file, a folder that is not
+    /// empty any more. Never overridable: only another search can tell.
+    Search {
+        /// Why.
+        reason: &'static str,
+    },
     /// The user protected this folder (or one inside it) in Settings.
     UserProtected {
         /// The protected folder.
+        #[serde(serialize_with = "crate::path_serde::serialize")]
         folder: PathBuf,
     },
     /// An app that cannot be uninstalled, or something that is not part of it.
@@ -111,8 +119,8 @@ impl Refusal {
     /// Whether the user can override this refusal with "Force". Soft protections guard
     /// against likely mistakes (work in a git repository, app data, a file that changed, a
     /// cloud-only file). Hard ones (system folders, other users, key folders, credentials,
-    /// DLLs and drivers, unreadable folders, folders the user protected, other disks) can
-    /// never be overridden.
+    /// DLLs and drivers, unreadable folders, folders the user protected, other disks, results
+    /// of a search that are no longer true) can never be overridden.
     pub fn overridable(&self) -> bool {
         matches!(
             self,
@@ -162,6 +170,7 @@ impl std::fmt::Display for Refusal {
             }
             Refusal::CloudOnly => write!(f, "cloud-only file (delete it in the cloud app)"),
             Refusal::Changed => write!(f, "changed since the analysis"),
+            Refusal::Search { reason } => f.write_str(reason),
             Refusal::UserProtected { folder } => {
                 write!(f, "you protected {} in Settings", folder.display())
             }

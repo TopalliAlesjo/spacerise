@@ -10,6 +10,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { check, setAutoCheck } from "../lib/check.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import { shortPath } from "../lib/format";
   import { revealLabel, scanState, showInFileManager, ui } from "../lib/app.svelte";
 
@@ -55,7 +56,9 @@
       error = "";
     } catch (e) {
       error = api.errorMessage(e);
-      box.checked = !keep;
+      // It may be off already, with only the old history still there.
+      settings = await api.getSettings().catch(() => settings);
+      box.checked = settings?.keepScanHistory ?? !keep;
     }
   }
 
@@ -84,7 +87,8 @@
     <h1>{t("Settings")}</h1>
   </header>
 
-  {#if error}<p class="error">{tb(error)}</p>{/if}
+  <PageStatus running={forgotten} start={t("Done. The next scan starts a new history.")} />
+  {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 
   <section class="card block">
     <h2 id="language-title">{t("Language")}</h2>
@@ -166,7 +170,7 @@
       {#if settings.keepScanHistory}
         <div class="row-inline">
           <button class="btn small" onclick={forget} disabled={forgotten}>{t("Forget scan history")}</button>
-          {#if forgotten}<span class="muted" role="status">{t("Done. The next scan starts a new history.")}</span>{/if}
+          {#if forgotten}<span class="muted">{t("Done. The next scan starts a new history.")}</span>{/if}
         </div>
       {/if}
     </section>

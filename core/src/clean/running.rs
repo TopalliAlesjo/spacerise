@@ -3,7 +3,7 @@
 //! The clean log gets its line when a clean ends. If Spacerise is closed, crashes or the power goes
 //! before that, what was already moved to the trash would be impossible to put back. So each clean
 //! first writes to a file of its own next to the log, one line before and one after every item.
-//! The file is deleted once the clean is in the log: one that is still there, and that no process
+//! The file is deleted once the clean is in the log and the log is on the disk: one that is still there, and that no process
 //! holds locked, belongs to a clean that was cut short, which [`super::journal`] adds to the
 //! history.
 //!
@@ -72,8 +72,10 @@ impl Running {
     ) -> Result<Running> {
         std::fs::create_dir_all(folder).map_err(|e| Error::io(folder, e))?;
         let path = folder.join(format!("clean-{id}{SUFFIX}"));
+        // Windows does not lock a file that is open only for appending.
         let file = OpenOptions::new()
             .create_new(true)
+            .read(true)
             .append(true)
             .open(&path)
             .map_err(|e| Error::io(&path, e))?;
@@ -141,9 +143,17 @@ impl Running {
 
     /// Deletes the file: the clean is in the log now.
     pub(super) fn finish(self) {
-        let Running { path, file, .. } = self;
-        drop(file);
+        let path = self.path.clone();
+        drop(self);
         let _ = std::fs::remove_file(path);
+    }
+}
+
+impl Drop for Running {
+    /// Closing the file is not enough: a program that is being started holds a copy of it for an
+    /// instant, and the lock with it.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -248,6 +258,56 @@ fn read<F: FnOnce() -> Option<Vec<Listed>>>(
         source: start.source,
         report: CleanReport::new(start.mode, start.started_at, 0, results),
     })
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn the_record_of_a_running_clean_is_locked_on_every_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "0123456789abcdef".to_string();
+        let running = Running::start(dir.path(), id, "app", Mode::Trash, 0).unwrap();
+        let other = File::open(&running.path).unwrap();
+        let locked = other.try_lock_shared();
+        assert!(
+            matches!(locked, Err(TryLockError::WouldBlock)),
+            "{locked:?}"
+        );
+        drop(running);
+        other.try_lock_shared().unwrap();
+    }
+
+    /// A program that starts at that moment holds a copy of every open file for an instant.
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_ends_with_the_clean_even_while_programs_start() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let held = std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                });
+            }
+            let held = (0..300)
+                .filter(|i| {
+                    let id = format!("{i:016x}");
+                    let running = Running::start(dir.path(), id, "app", Mode::Trash, 0).unwrap();
+                    let other = File::open(&running.path).unwrap();
+                    drop(running);
+                    other.try_lock_shared().is_err()
+                })
+                .count();
+            stop.store(true, Ordering::Relaxed);
+            held
+        });
+        assert_eq!(held, 0);
+    }
 }
 
 #[cfg(test)]
@@ -395,6 +455,170 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(Some(records[0].id()), report.id.as_deref());
         assert!(!records[0].unfinished && records[0].restorable == 1);
+    }
+
+    #[test]
+    fn a_clean_stopped_midway_is_finished_and_can_be_undone() {
+        let w = World::new();
+        let files = ["a", "b", "c"].map(|n| w.file(n));
+        let (plan, cancel) = (w.plan(&files), CancelToken::new());
+        let journal = Ok(w.journal());
+        let (report, logged) =
+            execute_logged(&plan, TRASH, &w.guard, &cancel, journal, "app", |p| {
+                if p.done == 1 {
+                    cancel.cancel();
+                }
+            });
+        assert!(logged.is_ok());
+        assert_eq!((report.cleaned, report.skipped, report.failed), (1, 2, 0));
+        assert_eq!(files.iter().filter(|f| f.exists()).count(), 2);
+        let records = w.records();
+        assert_eq!((records.len(), records[0].restorable), (1, 1));
+        assert!(!records[0].unfinished && w.record_files().is_empty());
+        let undone = restore_unlisted(&w.journal(), records[0].id(), &w.guard).unwrap();
+        assert_eq!((undone.restored, undone.failed), (1, 0));
+        assert!(files.iter().all(|f| f.exists()));
+    }
+
+    #[test]
+    fn a_clean_that_cannot_be_logged_keeps_its_record() {
+        let w = World::new();
+        let file = w.file("a");
+        // Nothing can be appended to a folder.
+        fs::create_dir(w.journal().path()).unwrap();
+        let (plan, cancel) = (w.plan(std::slice::from_ref(&file)), CancelToken::new());
+        let journal = Ok(w.journal());
+        let (report, logged) =
+            execute_logged(&plan, TRASH, &w.guard, &cancel, journal, "app", |_| {});
+        assert!(logged.is_err() && report.cleaned == 1 && !file.exists());
+        fs::remove_dir(w.journal().path()).unwrap();
+        let records = w.records();
+        assert_eq!((records.len(), records[0].restorable), (1, 1));
+        assert!(records[0].unfinished);
+        assert_eq!(Some(records[0].id()), report.id.as_deref());
+        let undone = restore_unlisted(&w.journal(), records[0].id(), &w.guard).unwrap();
+        assert_eq!((undone.restored, undone.failed), (1, 0));
+        assert!(file.exists());
+    }
+
+    /// Until the log is on the disk, a power cut can still take the new line away.
+    #[test]
+    fn the_record_stays_until_the_log_is_on_the_disk() {
+        let w = World::new();
+        let journal = w.journal();
+        for (first, works) in [(true, false), (false, true)] {
+            let before = w.record_files().len();
+            let running = journal.start("app", Mode::Trash, 5).unwrap();
+            let mut report = CleanReport::new(Mode::Trash, 5, 0, Vec::new());
+            let sync = |log: &Journal, is_new: bool| {
+                assert_eq!(is_new, first);
+                assert!(fs::metadata(log.path()).unwrap().len() > 0);
+                assert_eq!(w.record_files().len(), before + 1);
+                if works {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("no"))
+                }
+            };
+            journal
+                .finish_with(running, "app", &mut report, sync)
+                .unwrap();
+            assert_eq!(w.record_files().len(), before + usize::from(!works));
+        }
+    }
+
+    #[test]
+    fn a_clean_with_both_a_record_and_a_line_counts_once() {
+        let w = World::new();
+        let plan = w.plan(&[w.file("a")]);
+        let journal = w.journal();
+        let mut running = journal.start("app", Mode::Trash, 5).unwrap();
+        let id = running.id().to_string();
+        let cancel = CancelToken::new();
+        let mut report = crate::clean::run(
+            &plan,
+            TRASH,
+            &w.guard,
+            &cancel,
+            5,
+            Some(&mut running),
+            |_| {},
+        );
+        let failed = |_: &Journal, _| Err(std::io::Error::other("no"));
+        journal
+            .finish_with(running, "app", &mut report, failed)
+            .unwrap();
+        assert_eq!(w.record_files().len(), 1);
+        let records = w.records();
+        assert_eq!((records.len(), records[0].id()), (1, id.as_str()));
+        assert!(!records[0].unfinished && records[0].restorable == 1);
+        restore_unlisted(&journal, &id, &w.guard).unwrap();
+        let records = w.records();
+        assert_eq!((records.len(), records[0].restorable), (1, 0));
+    }
+
+    #[test]
+    fn records_keep_paths_that_are_not_unicode() {
+        use std::os::unix::ffi::OsStrExt;
+        let w = World::new();
+        let odd = Path::new(std::ffi::OsStr::from_bytes(b"/home/caf\xe9/a"));
+        let result = EntryResult {
+            label: "x".into(),
+            path: Some(odd.to_path_buf()),
+            size: 1,
+            rule_id: "user".into(),
+            outcome: Outcome::Trashed,
+            partly_freed: 0,
+            trashed: Some(crate::clean::Trashed {
+                location: odd.to_path_buf(),
+                folder: odd.to_path_buf(),
+                identity: Identity::of(&w.root).unwrap(),
+            }),
+            restored: false,
+        };
+        let mut running = w.journal().start("app", Mode::Trash, 5).unwrap();
+        running.about_to(0, &result);
+        drop(running);
+        let report = CleanReport::new(Mode::Trash, 9, 0, vec![result]);
+        w.journal().append("cli", &report).unwrap();
+        let records = w.records();
+        assert_eq!(records.len(), 2);
+        for record in &records {
+            let result = &record.report.results[0];
+            assert_eq!(result.path.as_deref(), Some(odd));
+            let trashed = result.trashed.as_ref().unwrap();
+            assert_eq!((&*trashed.location, &*trashed.folder), (odd, odd));
+        }
+    }
+
+    /// macOS allows no such names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_name_is_not_unicode_can_be_undone() {
+        use std::os::unix::ffi::OsStrExt;
+        let w = World::new();
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let file = w.root.join("home/work").join(name);
+        fs::write(&file, "x").unwrap();
+        // Both what the record of a clean cut short and the log say.
+        let other = w.file("other");
+        w.clean_until(&w.plan(&[file.clone(), other]), 2);
+        let id = w.records()[0].id().to_string();
+        restore_unlisted(&w.journal(), &id, &w.guard).unwrap();
+        assert!(file.exists());
+        let (plan, cancel) = (w.plan(std::slice::from_ref(&file)), CancelToken::new());
+        let journal = Ok(w.journal());
+        let (report, logged) =
+            execute_logged(&plan, TRASH, &w.guard, &cancel, journal, "cli", |_| {});
+        assert!(logged.is_ok() && !file.exists());
+        let id = report.id.unwrap();
+        assert_eq!(
+            restore_unlisted(&w.journal(), &id, &w.guard)
+                .unwrap()
+                .restored,
+            1
+        );
+        assert!(file.exists());
     }
 
     #[test]

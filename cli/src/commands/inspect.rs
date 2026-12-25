@@ -68,7 +68,7 @@ pub fn run(args: &InspectArgs, json: bool) -> Result<()> {
         },
     );
     row("Location", &place(&info));
-    if info.hint != Hint::System && info.architecture.is_some() {
+    if info.used_by_checked {
         let used_by: Vec<_> = info.used_by.iter().map(|n| safe(n)).collect();
         if used_by.is_empty() {
             row(

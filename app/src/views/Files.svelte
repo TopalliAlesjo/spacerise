@@ -3,15 +3,27 @@
   import EmptyState from "../components/EmptyState.svelte";
   import EmptyFolders from "../components/EmptyFolders.svelte";
   import FileTable from "../components/FileTable.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import * as api from "../lib/api";
-  import { formatBytes, folderName, formatCount } from "../lib/format";
-  import { reviewPaths, ui } from "../lib/app.svelte";
-  import { fileFinders, filesOptions as options, findFiles } from "../lib/finders.svelte";
+  import { formatAgo, formatBytes, folderName, formatCount } from "../lib/format";
+  import { cancelScan, preview, reviewPaths, scanState, ui } from "../lib/app.svelte";
+  import { emptyFinder, fileFinders, filesOptions as options, findFiles, rescan, scanAgain } from "../lib/finders.svelte";
 
   const tab = $derived(options.tab);
   const finder = $derived(fileFinders[tab === "empty" ? "large" : tab]);
   const selected = $derived(finder.selected);
-  const { result, running, progress, error } = $derived(finder.state);
+  const { result, error } = $derived(finder.state);
+  const rescanning = $derived(tab === "large" && rescan.running);
+  const running = $derived(finder.state.running || rescanning);
+  const progress = $derived(rescanning ? scanState.progress : finder.state.progress);
+
+  const found = $derived(
+    result ? tn(result.files.length, "{count} file in {folders}", "{count} files in {folders}", { count: formatCount(result.files.length), folders: result.roots.map((r) => folderName(r, ui.home)).join(", ") }) : "",
+  );
+  const foundEmpty = $derived.by(() => {
+    const r = emptyFinder.state.result;
+    return r ? tn(r.folders.length, "{count} empty folder in {folder}", "{count} empty folders in {folder}", { count: formatCount(r.folders.length), folder: folderName(r.root, ui.home) }) : "";
+  });
 
   const selectedSize = $derived(result ? result.files.filter((f) => selected.has(f.path)).reduce((s, f) => s + f.size, 0) : 0);
 </script>
@@ -28,6 +40,10 @@
     <button aria-pressed={tab === "screenshots"} class:active={tab === "screenshots"} onclick={() => (options.tab = "screenshots")}>{t("Screenshots")}</button>
     <button aria-pressed={tab === "empty"} class:active={tab === "empty"} onclick={() => (options.tab = "empty")}>{t("Empty folders")}</button>
   </div>
+
+  {#key tab}
+    <PageStatus running={tab === "empty" ? emptyFinder.state.running : running} start={t("Searching…")} end={tab === "empty" ? foundEmpty : found} />
+  {/key}
 
   {#if tab === "empty"}
     <EmptyFolders />
@@ -50,7 +66,6 @@
             {#each api.FILE_TYPES as ft (ft.id)}<option value={ft.id}>{t(ft.label)}</option>{/each}
           </select>
         </label>
-        <span class="muted small">{t("Uses the last scan, or scans your home folder.")}</span>
       {:else if tab === "screenshots"}
         <label>
           {t("Older than")}
@@ -75,7 +90,16 @@
         <span class="muted small">{t("In Downloads and Desktop. “Last used” is approximate on some systems.")}</span>
       {/if}
       <!-- One button for both, so that the keyboard stays on it. -->
-      <button class="btn" class:primary={!running} onclick={() => (running ? finder.cancel() : findFiles(tab))}>{running ? t("Cancel") : t("Find")}</button>
+      <button class="btn" class:primary={!running} onclick={() => (rescanning ? cancelScan() : running ? finder.cancel() : findFiles(tab))}>{running ? t("Cancel") : t("Find")}</button>
+      {#if tab === "large"}
+        {#if scanState.summary}
+          {@const folder = folderName(scanState.summary.rootPath, ui.home)}
+          <span class="muted small">{scanState.scannedAt ? t("Last scan: {folder}, {when}", { folder, when: formatAgo(scanState.scannedAt) }) : t("Last scan: {folder}", { folder })}</span>
+          <button class="btn small" aria-disabled={running} onclick={() => running || scanAgain()}>{t("Scan again")}</button>
+        {:else}
+          <span class="muted small">{t("Scans your home folder first.")}</span>
+        {/if}
+      {/if}
     </div>
 
     {#if running}
@@ -84,11 +108,11 @@
         {#if progress}{tn(progress.files, "{count} file scanned", "{count} files scanned", { count: formatCount(progress.files) })}{/if}
       </p>
     {/if}
-    {#if error}<p class="error">{tb(error)}</p>{/if}
+    {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 
     {#if result}
       <p class="muted small">
-        {tn(result.files.length, "{count} file in {folders}", "{count} files in {folders}", { count: formatCount(result.files.length), folders: result.roots.map((r) => folderName(r, ui.home)).join(", ") })}
+        {found}
       </p>
       {#if result.files.length > 0}
         <FileTable
@@ -99,7 +123,7 @@
         />
         <div class="bar card">
           <span>{@html th(selected.size === 1 ? "<strong>{count}</strong> file selected · <strong>{size}</strong>" : "<strong>{count}</strong> files selected · <strong>{size}</strong>", { count: formatCount(selected.size), size: formatBytes(selectedSize) })}</span>
-          <button class="btn primary" disabled={selected.size === 0} onclick={() => reviewPaths([...selected])}>{t("Review & remove…")}</button>
+          <button class="btn primary" disabled={selected.size === 0 || preview.loading} onclick={() => reviewPaths([...selected], tab)}>{t("Review & remove…")}</button>
         </div>
       {:else if tab === "large"}
         <EmptyState icon="check" heading={t("No files this large")} body={t("Try a smaller size or another type.")} />

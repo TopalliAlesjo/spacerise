@@ -5,13 +5,14 @@
   import { purges, purging, ui } from "../lib/app.svelte";
   import { formatBytes, formatCount, shortPath } from "../lib/format";
 
-  let { id, count, size }: { id: string; count: number; size: number } = $props();
+  /** `quiet`: the page tells screen readers itself, apart from errors. */
+  let { id, count, size, quiet = false }: { id: string; count: number; size: number; quiet?: boolean } = $props();
 
   const purge = $derived(purges[id]);
   const problems = $derived(purge?.report?.problems ?? []);
 </script>
 
-<div class="free" role="status">
+<div class="free" role={quiet ? undefined : "status"}>
   {#if purge?.running}
     <p class="muted">{t("Freeing the space…")}</p>
   {:else if purge?.report}
@@ -33,7 +34,7 @@
       <span class="grow">{t("The space is freed when you empty the Trash. Until then you can restore the items.")}</span>
       <button class="btn" onclick={() => (purging.ask = { id, count, size })}>{t("Free {size} now…", { size: formatBytes(size) })}</button>
     </p>
-    {#if purge?.error}<p class="error">{t("Could not free the space: {error}", { error: tb(purge.error) })}</p>{/if}
+    {#if purge?.error}<p class="error" role={quiet ? "alert" : undefined}>{t("Could not free the space: {error}", { error: tb(purge.error) })}</p>{/if}
   {/if}
 </div>
 

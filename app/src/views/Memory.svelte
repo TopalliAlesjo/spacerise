@@ -8,6 +8,7 @@
 <script lang="ts">
   import { t, th, tb } from "../lib/i18n.svelte";
   import Icon from "../components/Icon.svelte";
+  import PageStatus from "../components/PageStatus.svelte";
   import UsageBar from "../components/UsageBar.svelte";
   import StartupList from "../components/StartupList.svelte";
   import { formatBytes, formatPercent } from "../lib/format";
@@ -91,7 +92,11 @@
     <p class="muted">{t("Which apps use your RAM. Quitting the ones you are not using is what really frees memory.")}</p>
   </header>
 
-  {#if error}<p class="error">{tb(error)}</p>{/if}
+  <!-- The startup tab has its own. -->
+  {#if tab === "apps"}
+    <PageStatus running={quitting !== ""} start={t(confirmAction === "stop" ? "Stopping…" : "Quitting…")} end={failed ? "" : message} />
+  {/if}
+  {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 
   {#if report}
     {@const s = report.status}
@@ -127,7 +132,7 @@
       {/if}
     </div>
 
-    {#if message}<p class="note" class:failed role={failed ? "alert" : "status"}><Icon name={failed ? "alert" : "check"} size={14} /> {message}</p>{/if}
+    {#if message}<p class="note" class:failed role={failed ? "alert" : undefined}><Icon name={failed ? "alert" : "check"} size={14} /> {message}</p>{/if}
 
     <ul class="card apps">
       {#each apps as app (app.name)}

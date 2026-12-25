@@ -34,7 +34,7 @@ impl std::fmt::Display for Cause {
             Cause::Refused(refusal @ Refusal::NeedsVerification { examples, .. }) => {
                 write!(f, "{refusal}")?;
                 match examples.first() {
-                    Some(path) => write!(f, ": {path}"),
+                    Some(path) => write!(f, ": {}", path.display()),
                     None => Ok(()),
                 }
             }
@@ -88,7 +88,7 @@ fn refuse(
     if !is_dir && needs_verification(name) {
         return Err(Cause::Refused(Refusal::NeedsVerification {
             count: 1,
-            examples: vec![path().display().to_string()],
+            examples: vec![path()],
         }));
     }
     if stop == StopAt::Protected

@@ -5,7 +5,7 @@
   import EmptyState from "./EmptyState.svelte";
   import Icon from "./Icon.svelte";
   import { folderName, formatCount, formatDate, shortPath } from "../lib/format";
-  import { revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
+  import { preview, revealLabel, reviewPaths, showInFileManager, ui } from "../lib/app.svelte";
   import { emptyFinder, filesOptions as options, findEmptyFolders } from "../lib/finders.svelte";
 
   const selected = emptyFinder.selected;
@@ -35,7 +35,7 @@
   <button class="btn" class:primary={!running} onclick={() => (running ? emptyFinder.cancel() : findEmptyFolders())}>{running ? t("Cancel") : t("Find")}</button>
 </div>
 
-{#if running}<p class="muted" role="status">{t("Searching…")}</p>{/if}
+{#if running}<p class="muted">{t("Searching…")}</p>{/if}
 {#if error}<p class="error" role="alert">{tb(error)}</p>{/if}
 
 {#if result && folders.length > 0}
@@ -70,7 +70,7 @@
   </div>
   <div class="bar card">
     <span>{@html th(selected.size === 1 ? "<strong>{count}</strong> folder selected" : "<strong>{count}</strong> folders selected", { count: formatCount(selected.size) })}</span>
-    <button class="btn primary" disabled={selected.size === 0} onclick={() => reviewPaths([...selected])}>{t("Review & remove…")}</button>
+    <button class="btn primary" disabled={selected.size === 0 || preview.loading} onclick={() => reviewPaths([...selected], "empty")}>{t("Review & remove…")}</button>
   </div>
 {:else if result}
   <EmptyState icon="check" heading={t("No empty folders")} body={t("Every folder here holds at least one file.")} />

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use serde::Serialize;
+use spacerise_core::path_serde::JsonPath;
 use spacerise_core::settings::{Settings, settings_path};
 
 use crate::output::{safe, short_path};
@@ -29,33 +30,37 @@ pub enum ProtectCommand {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct JsonChange<'a> {
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     path: &'a Path,
     /// Whether the list changed (`false`: already protected, or was not protected).
     changed: bool,
     /// Whether the path exists now.
     exists: bool,
     /// The whole list after the change.
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     protected: &'a [PathBuf],
 }
 
 pub fn run(command: &ProtectCommand, json: bool) -> Result<()> {
-    let mut settings = Settings::load().context("could not read Spacerise's settings")?;
     let (path, add) = match command {
         ProtectCommand::Add { path } => (path, true),
         ProtectCommand::Remove { path } => (path, false),
-        ProtectCommand::List => return list(&settings, json),
+        ProtectCommand::List => {
+            let settings = Settings::load().context("could not read Spacerise's settings")?;
+            return list(&settings, json);
+        }
     };
     let path = std::path::absolute(path).context("invalid path")?;
     let exists = std::fs::symlink_metadata(&path).is_ok();
     let shown = short_path(&path.display().to_string());
-    let changed = if add {
-        settings.protect(&path)?
-    } else {
-        settings.unprotect(&path)
-    };
-    if changed {
-        settings.save()?;
-    }
+    let (settings, changed) = Settings::update(|s| {
+        if add {
+            s.protect(&path)
+        } else {
+            Ok(s.unprotect(&path))
+        }
+    })
+    .context("could not change Spacerise's settings")?;
     if add && !exists {
         errln!("warning: {shown} does not exist (yet): check the spelling");
     }
@@ -90,7 +95,8 @@ pub fn run(command: &ProtectCommand, json: bool) -> Result<()> {
 
 fn list(settings: &Settings, json: bool) -> Result<()> {
     if json {
-        outln!("{}", serde_json::to_string_pretty(&settings.protected)?);
+        let paths: Vec<JsonPath> = settings.protected.iter().cloned().map(JsonPath).collect();
+        outln!("{}", serde_json::to_string_pretty(&paths)?);
         return Ok(());
     }
     if settings.protected.is_empty() {

@@ -48,7 +48,7 @@
   function rows(info: api.LibraryInfo): [string, string][] {
     const all: [string, string | null][] = [
       [t("Description"), info.description],
-      [t("Used by"), info.usedBy.length > 0 ? info.usedBy.join(", ") : t("No program next to it names it")],
+      [t("Used by"), info.usedByChecked ? info.usedBy.join(", ") || t("No program next to it names it") : null],
       [t("Belongs to"), info.ownerApp],
       [t("Company"), info.company],
       [t("Product"), info.product],

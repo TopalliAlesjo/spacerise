@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::Outcome;
 use super::journal::Journal;
 use super::restore::{RestoreStatus, Trash, nothing_to_restore, verify};
-use super::trashed::{Identity, Trashed};
+use super::trashed::{Identity, Trashed, has_unique_numbers};
 use crate::providers::trash_bin;
 use crate::safety::SafetyGuard;
 use crate::{Error, Result};
@@ -34,6 +34,7 @@ pub struct PurgeReport {
 #[serde(rename_all = "camelCase")]
 pub struct PurgeProblem {
     /// Where it was before the clean.
+    #[serde(serialize_with = "crate::path_serde::serialize")]
     pub path: PathBuf,
     /// Why it stays.
     pub message: String,
@@ -46,7 +47,8 @@ pub fn purge(journal: &Journal, id: &str, guard: &SafetyGuard) -> Result<PurgeRe
 }
 
 fn is_certain(item: &Trashed) -> bool {
-    Identity::of(&item.location).is_ok_and(|now| item.identity.certainly_matches(&now))
+    let unique = has_unique_numbers(&item.location);
+    Identity::of(&item.location).is_ok_and(|now| item.identity.certainly_matches(&now, unique))
 }
 
 fn purge_from(trash: &Trash, journal: &Journal, id: &str) -> Result<PurgeReport> {
@@ -187,12 +189,44 @@ mod tests {
         // Written in place: the number stays, as when the system gives it to a new file.
         fs::write(w.root.join("bin/a.txt"), "something else").unwrap();
         let report = w.purge(&id).unwrap();
-        let reused = usize::from(!cfg!(target_os = "macos"));
+        let reused = usize::from(!has_unique_numbers(&w.root.join("bin/a.txt")));
         assert_eq!(
             (report.deleted, report.problems.len()),
             (1 - reused, reused)
         );
         assert_eq!(w.in_trash().len(), reused);
+    }
+
+    #[test]
+    fn a_look_alike_is_left_alone() {
+        let w = World::new();
+        let id = w.log(vec![w.throw_away(&w.write("a.txt", "mine"))]);
+        let location = w.root.join("bin/a.txt");
+        let date = fs::metadata(&location).unwrap().modified().unwrap();
+        // Made first, so that it cannot get the same file number.
+        let other = w.root.join("other");
+        fs::write(&other, "else").unwrap();
+        let file = fs::File::options().write(true).open(&other).unwrap();
+        file.set_modified(date).unwrap();
+        fs::rename(&other, &location).unwrap();
+        let report = w.purge(&id).unwrap();
+        assert_eq!((report.deleted, report.problems.len()), (0, 1));
+        assert_eq!(fs::read_to_string(&location).unwrap(), "else");
+    }
+
+    #[test]
+    fn a_library_with_another_name_in_the_trash_stays() {
+        let w = World::new();
+        let mut item = w.throw_away(&w.write("codec.dll", "x"));
+        let trashed = item.trashed.as_mut().unwrap();
+        let renamed = w.root.join("bin/codec 2");
+        fs::rename(&trashed.location, &renamed).unwrap();
+        trashed.location = renamed.clone();
+        let id = w.log(vec![item]);
+        let report = w.purge(&id).unwrap();
+        assert_eq!((report.deleted, report.problems.len()), (0, 1));
+        assert!(report.problems[0].message.contains("DLL"), "{report:?}");
+        assert!(renamed.exists());
     }
 
     #[test]

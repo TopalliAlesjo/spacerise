@@ -4,6 +4,83 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.7.0]
+
+### Added
+
+- Uninstalling an app that is open: Spacerise can ask it to quit and then go on. It is never forced,
+  so the app can still ask you to save.
+- Large files: the page says how old the scan it uses is, with a button to scan again.
+
+### Changed
+
+- Results of a search stay on screen after a clean, without what was removed.
+- Duplicates shows 200 groups at a time, so long lists stay quick.
+- Large files, old files and screenshots that changed after the search are skipped, and a folder that
+  is no longer empty is never removed as empty.
+
+### Fixed
+
+- macOS: a downloaded app was reported as damaged and could not be opened. It now has a complete
+  signature, checked before every release. macOS still asks you to allow it the first time (see the README).
+- Sizes and times are never rounded to "1000 kB" or "1 min 60 s".
+- "Free now" deletes only the very same file, never one that took its place or just looks like it.
+- macOS: turning off a startup program that is not running at that moment now also stops it from
+  starting again before you sign out.
+- Protected folders and other settings are no longer lost when two Spacerise processes change them
+  at the same time.
+- If the settings file is damaged, Spacerise keeps no scan history, since you may have turned it
+  off.
+- Linux: turning a startup program back on also works when GNOME had turned it off, and a startup
+  entry that is a link no longer changes the file it points to.
+- `spacerise clean` says when a category such as Docker could not be checked (`errors` with
+  `--json`), and exits with 1 if you asked for that category and there was nothing else to clean.
+- `spacerise startup disable`, `enable` and `stop` accept `--json`.
+- A wrong `--min-size` or `--type` exits with 2, as documented.
+- Windows: `spacerise uninstall` no longer says that nothing was changed when its output is closed
+  after the uninstaller started.
+- Looking at a DLL directly in the extensions folder of VS Code or Cursor no longer crashes.
+- Undo asks before it stops a scan or a search, and "Free now" warns about it.
+- After "Find large files" without a scan, the Space map shows the scan that was made.
+- Windows: the offer to remove what an uninstalled app left behind is still there when you come back
+  to the page.
+- Dates older than a month read correctly in both languages.
+- "Undo a clean" in the quick actions always opens the list of cleans.
+- Screen readers are told when long work starts and ends, and about errors. Spinners slow down when
+  the system asks for less motion.
+- Italian: missing translations in Memory and in the space map.
+- Duplicates: right before removing a copy, Spacerise checks again that another identical one stays.
+  If the other copy was deleted, changed or moved to the trash after the search, yours is kept, even
+  with "Clean anyway".
+- Stopping a scan or an analysis at the last moment could leave a list that no longer matched the
+  engine.
+- A second review could take the place of the one on screen.
+- Linux: a DLL or driver that the trash renamed (`codec.dll.2`) is recognised and never deleted.
+- Linux: a file seen through two mounts is no longer reported as its own duplicate.
+- Linux: moving a link to the trash no longer hangs when its disk has no usable trash. The link is
+  refused with a message.
+- Linux: data of Flatpak apps in custom installations is no longer offered as leftovers.
+- macOS: when Spotlight does not answer, no folder is offered as a leftover because of its bundle
+  id.
+- A clean stays undoable if the power goes just as it ends.
+- Files whose names are not valid Unicode no longer break `--json`, the clean log or undo.
+- Duplicates leaves out the trash: what is there is not a copy to keep.
+- “Stop” pressed right after “Clean anyway”, while the items are still being checked, now stops the
+  clean before it starts.
+- Italian: the history names what was cleaned in the Trash, Docker and the simulators in Italian
+  too.
+- The question of “Clean anyway” no longer says that everything can be restored when the review
+  holds permanent actions, such as emptying the trash.
+- After “Free now”, Smart Clean no longer counts what was just deleted from the trash.
+- Emptying a trash that takes no space can be confirmed like any other permanent action.
+- Italian: errors of Docker and of the system tools, and the names of Windows disks, are translated
+  too.
+- The details of a system DLL no longer say that no program uses it.
+- A CSV export always holds the folder it was asked for, also when another scan ends meanwhile.
+- The space map can remove a link whose name ends in `.dll`: only the link goes.
+
 ## [0.6.0]
 
 ### Added

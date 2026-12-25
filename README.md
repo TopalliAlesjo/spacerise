@@ -63,8 +63,7 @@ desktop app (in English and Italian) and a command-line tool built on the same R
 ## Install
 
 Download the file for your system from the
-[releases page](https://github.com/TopalliAlesjo/spacerise/releases/latest) (the repository is private:
-sign in to GitHub with an account that has access).
+[releases page](https://github.com/TopalliAlesjo/spacerise/releases/latest).
 
 | System | Desktop app | Command line |
 |---|---|---|
@@ -73,16 +72,21 @@ sign in to GitHub with an account that has access).
 | **Windows** | `Spacerise_*_x64-setup.exe` or `.msi` | `spacerise-cli-*-x86_64-pc-windows-msvc.zip` |
 | **Linux** | `.AppImage`, `.deb` or `.rpm` | `spacerise-cli-*-x86_64-unknown-linux-gnu.tar.gz` |
 
-Each release also has a `SHA256SUMS.txt` file to check the downloads. With the GitHub CLI:
-`gh release download --repo TopalliAlesjo/spacerise --pattern '*.dmg'`.
+Each release also has a `SHA256SUMS.txt` file. To check a download, put both in the same folder and run
+`shasum -a 256 --ignore-missing -c SHA256SUMS.txt` (macOS) or
+`sha256sum --ignore-missing -c SHA256SUMS.txt` (Linux).
 
 Homebrew, winget and Scoop manifests are generated for every release too (see
-[packaging/README.md](packaging/README.md)); they only work once the repository is public,
-because package managers download anonymously.
+[packaging/README.md](packaging/README.md)), but they are not published to a tap, a bucket or winget yet.
 
 > [!NOTE]
-> Until the app is signed, macOS shows "cannot be opened because the developer cannot be
-> verified" the first time. Right-click Spacerise in Applications and choose **Open**.
+> Spacerise is not notarized by Apple, so macOS blocks it the first time. Open it once and choose
+> **Done** (not **Move to Trash**). Then open **System Settings → Privacy & Security**, scroll down to
+> **Security** and click **Open Anyway** next to Spacerise: the button is there only after you tried to
+> open the app. After an update you may have to turn Full Disk Access on again.
+>
+> If macOS says that version 0.6.0 or older is **damaged**, install a newer version.
+>
 > Windows SmartScreen may ask you to click **More info → Run anyway**.
 
 ## Why it's safe
@@ -202,7 +206,11 @@ and `purge` need `--yes` when they are not run in a terminal. `clean` and `remov
 "to verify" and never removed, whatever the options.
 
 Exit codes: `0` when the command did what was asked (previews included), `1` when it failed, when
-an item could not be cleaned or when nothing asked for could be, `2` for wrong arguments.
+cleaning an item failed or when nothing asked for could be cleaned, `2` for wrong arguments (a category
+or a path that does not exist is `1`). An item that was refused or skipped while others were cleaned is
+listed, and the code is still `0`. `clean --json` lists in `errors` the categories that could not
+be checked, such as Docker when it is not running. That is a failure only if you asked for them with
+`--category` and there was nothing else to clean.
 
 ## What Smart Clean knows
 
@@ -264,7 +272,7 @@ core/rules/   cleaning rules, one TOML file per OS
 ```
 
 Benchmarks and how to run them: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-Releases: push a `v*` tag; see [packaging/README.md](packaging/README.md).
+Releases: push to `main`, then push a `v*` tag; see [packaging/README.md](packaging/README.md).
 
 ## License
 

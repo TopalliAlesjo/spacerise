@@ -19,6 +19,7 @@ pub struct RulesArgs {
 struct RulesReport<'a> {
     rules: &'a [Rule],
     warnings: &'a [String],
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     user_rules_dir: Option<std::path::PathBuf>,
 }
 

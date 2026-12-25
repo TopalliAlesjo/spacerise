@@ -13,6 +13,7 @@ use spacerise_core::finders::duplicates::{
 use spacerise_core::finders::screenshots::{default_roots, find_screenshots};
 use spacerise_core::finders::types::{FileType, TypeTotal, type_summary};
 use spacerise_core::finders::{FoundFile, default_old_roots, find_large, find_old};
+use spacerise_core::path_serde::JsonPath;
 use spacerise_core::scan::NodeId;
 use spacerise_core::scan::{ScanOptions, ScanProgress, scan};
 use tauri::State;
@@ -25,6 +26,7 @@ use crate::state::{AppState, lock};
 #[serde(rename_all = "camelCase")]
 pub struct FoundFiles {
     /// Folders that were searched.
+    #[serde(serialize_with = "spacerise_core::path_serde::serialize")]
     roots: Vec<PathBuf>,
     files: Vec<FoundFile>,
 }
@@ -51,8 +53,9 @@ pub async fn large_files(
         None => {
             let home = spacerise_core::paths::home_dir().ok_or("no home folder")?;
             let cancel = state.begin_operation()?;
+            let worker_cancel = cancel.clone();
             let tree = tauri::async_runtime::spawn_blocking(move || {
-                scan(&ScanOptions::new(home), &cancel, |p| {
+                scan(&ScanOptions::new(home), &worker_cancel, |p| {
                     let _ = on_progress.send(p.clone());
                 })
             })
@@ -60,7 +63,7 @@ pub async fn large_files(
             .map_err(err)?
             .map_err(cancelled_or)?;
             let tree = Arc::new(tree);
-            *lock(&state.scan) = Some(Arc::clone(&tree));
+            state.finish(&cancel, || state.store_scan(Arc::clone(&tree), None))?;
             tree
         }
     };
@@ -69,6 +72,7 @@ pub async fn large_files(
         tauri::async_runtime::spawn_blocking(move || find_large(&tree, min_size, limit, file_type))
             .await
             .map_err(err)?;
+    lock(&state.found).large = files.as_slice().into();
     Ok(FoundFiles { roots, files })
 }
 
@@ -81,19 +85,20 @@ pub async fn old_files(
 ) -> CmdResult<FoundFiles> {
     let cancel = state.begin_operation()?;
     let roots = default_old_roots();
-    let search = roots.clone();
+    let (search, worker_cancel) = (roots.clone(), cancel.clone());
     let files = tauri::async_runtime::spawn_blocking(move || {
         find_old(
             &search,
             months.saturating_mul(30),
             min_size,
             now_secs(),
-            &cancel,
+            &worker_cancel,
         )
     })
     .await
     .map_err(err)?
     .map_err(cancelled_or)?;
+    state.finish(&cancel, || lock(&state.found).old = files.as_slice().into())?;
     Ok(FoundFiles { roots, files })
 }
 
@@ -102,13 +107,16 @@ pub async fn old_files(
 pub async fn screenshots(state: State<'_, AppState>, days: u32) -> CmdResult<FoundFiles> {
     let cancel = state.begin_operation()?;
     let roots = default_roots();
-    let search = roots.clone();
+    let (search, worker_cancel) = (roots.clone(), cancel.clone());
     let files = tauri::async_runtime::spawn_blocking(move || {
-        find_screenshots(&search, days, now_secs(), &cancel)
+        find_screenshots(&search, days, now_secs(), &worker_cancel)
     })
     .await
     .map_err(err)?
     .map_err(cancelled_or)?;
+    state.finish(&cancel, || {
+        lock(&state.found).screenshots = files.as_slice().into();
+    })?;
     Ok(FoundFiles { roots, files })
 }
 
@@ -116,20 +124,28 @@ pub async fn screenshots(state: State<'_, AppState>, days: u32) -> CmdResult<Fou
 #[tauri::command]
 pub async fn duplicates(
     state: State<'_, AppState>,
-    root: PathBuf,
+    root: JsonPath,
     min_size: u64,
     on_progress: Channel<DuplicateProgress>,
 ) -> CmdResult<DuplicateReport> {
     let cancel = state.begin_operation()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let options = DuplicateOptions { root, min_size };
-        find_duplicates(&options, &cancel, |p| {
+    let worker_cancel = cancel.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        let options = DuplicateOptions {
+            root: root.0,
+            min_size,
+        };
+        find_duplicates(&options, &worker_cancel, |p| {
             let _ = on_progress.send(p.clone());
         })
     })
     .await
     .map_err(err)?
-    .map_err(cancelled_or)
+    .map_err(cancelled_or)?;
+    state.finish(&cancel, || {
+        lock(&state.found).duplicates = report.groups.as_slice().into();
+    })?;
+    Ok(report)
 }
 
 /// What kinds of files fill a folder of the last scan, largest first.

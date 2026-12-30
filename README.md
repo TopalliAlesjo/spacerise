@@ -10,6 +10,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS · Windows · Linux](https://img.shields.io/badge/platforms-macOS%20·%20Windows%20·%20Linux-informational)
 
+[![Leggi in italiano](https://img.shields.io/badge/Leggi_in-italiano-2f6fed?style=for-the-badge)](README.it.md)
+
 **🔒 100% offline · no telemetry · no account · nothing leaves your computer**
 
 <!-- DEMO GIF GOES HERE. Record Overview → Space map → Smart Clean → Review, save it as
